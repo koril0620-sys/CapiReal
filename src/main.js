@@ -4,6 +4,8 @@ import {
 } from './engine.js';
 import { GATE_WAIT_MS, RoomSession, makeCode, startCheck, waitingFor, watchLobby } from './multi.js';
 import { mpKey, mpMode, mpTransport } from './net.js';
+import { myPrice, myCostMul } from './engine.js';
+import { initChoices, renderChoices, renderPolicy } from './choices.js';
 
 const $ = s => document.querySelector(s);
 
@@ -358,6 +360,7 @@ hooks.banner = row => {
   if (!log.children.length) log.textContent = '특별한 일이 없었다.';
   S.settleOpen = row.m;   // 결산 창이 열린 채 새로고침해도 이어하기에서 다시 띄운다
   lastSettleRow = row; resetAi('stAiBtn', 'stAi', '✨ 조언자에게 AI 조언 듣기');
+  renderPolicy();
   pauses.add('settle');
   el('settleModal').hidden = false;
   el('stOk').focus({ preventScroll: true });
@@ -483,8 +486,9 @@ function updateHUD() {
   // price card
   el('price').value = me.price;
   el('priceBig').textContent = fmtWon(me.price);
-  const c = unitCost(me.Q - me.freeQ) * me.supplier * me.costMod * (me.locked ? effMul('cost', e => e.key !== 'rawUp' && e.key !== 'fxUp') : effMul('cost'));
-  el('priceSub').textContent = `원가 ${fmtWon(c)} · 마진 ${pct((me.price - c) / me.price)}`;
+  const c = unitCost(me.Q - me.freeQ) * me.supplier * me.costMod * (me.locked ? effMul('cost', e => e.key !== 'rawUp' && e.key !== 'fxUp') : effMul('cost')) * myCostMul() * effMul('unitMul');
+  const sellP = myPrice();
+  el('priceSub').textContent = (sellP !== me.price ? `행사가 ${fmtWon(sellP)} · ` : '') + `원가 ${fmtWon(c)} · 마진 ${pct((sellP - c) / sellP)}`;
   for (const [k, it] of Object.entries(INV)) {
     const ip = S.pending.find(p => p.who === 'me' && p.kind === k), bl = it.block && it.block(me);
     el('inv-' + k + '-note').textContent = ip ? `진행 중 · ${ip.at - S.g}일 뒤 효과` : bl ? bl : `${it.effect} · ${invDelay(k)}일 뒤` + (it.extra && !it.half ? ` · ${it.extra}` : '');
@@ -493,6 +497,7 @@ function updateHUD() {
   }
   el('loanNote').textContent = `신용 ${CREDIT[me.credit].g} · 대출 ${fmtM(me.debt)}/${fmtM(creditLimit())} · 월 ${((0.01 + d.rateAdd / 12) * 100).toFixed(2)}%`;
   el('repayNote').textContent = me.emerg > 0 ? `긴급 운전자금 ${fmtM(me.emerg)}부터 갚는다` : `남은 대출 ${fmtM(me.debt)}`;
+  renderChoices();
   el('lockveil').hidden = !(locked() && !S.ended && !pauses.has('start'));
   // advisor
   el('advName').textContent = `${ADVISORS[S.cfg.adv].name} · ${ADVISORS[S.cfg.adv].role}`;
@@ -602,6 +607,7 @@ el('btnLoan').addEventListener('click', () => {
   act(borrow);
 });
 el('btnRepay').addEventListener('click', () => act(repay));
+initChoices({ el, act, toast, updateHUD });
 function togglePause() { if (!S || S.ended) return; if (pauses.has('user') || pauses.has('hidden')) { pauses.delete('user'); pauses.delete('hidden'); } else pauses.add('user'); updateHUD(); }
 el('btnPause').addEventListener('click', togglePause);
 el('mhPause').addEventListener('click', togglePause);
@@ -820,6 +826,7 @@ function renderEdge(r) {
     ['기준 가게 · 같은 시장에서 12,000원 그대로, 아무것도 안 함', `기업가치 ${fmtM(baseValue)}`],
     ['내 가게', `기업가치 ${fmtM(r.value)}`, cls(r.value - baseValue)],
     ['기업가치 = 순자산 + 오른 브랜드 + 투자의 남은 가치 + 점유율 우위', `내 순자산 ${fmtM(r.capital)}`],
+    ...(r.investorCut ? [['투자자 몫 (지분 ' + Math.round(S.me.equity * 100) + '%) · 내 이익에서 뺀다', '−' + fmtM(r.investorCut), 'neg']] : []),
   ]);
   const note = document.createElement('div'); note.className = 'note';
   note.textContent = `등급은 번 돈이 아니라 같은 시장의 기준 가게보다 얼마나 잘했는지로 매긴다. 경기가 나쁜 시장이면 돈을 잃어도 기준 가게보다 덜 잃으면 높은 등급이다. `
@@ -1285,8 +1292,8 @@ function mpBegin(r) {
 // 하루·월말·끝날 때 내 진행을 방에 알린다 (기업가치는 판 중간에도 같은 식으로 계산)
 function mpProgress(now) {
   if (!mpGame()) return;
-  const p = { phase: S.ended ? 'done' : 'play', g: S.g, m: S.months.length, value: Math.round(companyValue().value), ended: S.ended || null };
-  if (S.ended) { const r = evaluate(); p.value = Math.round(r.value); p.grade = r.grade; }
+  const p = { phase: S.ended ? 'done' : 'play', g: S.g, m: S.months.length, value: Math.round(companyValue().value - companyValue().investorCut), ended: S.ended || null };
+  if (S.ended) { const r = evaluate(), c = companyValue(); p.value = Math.round(r.value - c.investorCut); p.grade = r.grade; }
   MP.sess.report(p, now);
 }
 function rankList(box, rows) {
