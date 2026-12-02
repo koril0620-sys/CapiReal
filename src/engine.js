@@ -182,6 +182,60 @@ export const INV = {
   member:  { cost: 4000000, label: '단골 멤버십', effect: '브랜드 +4', extra: '5개월간 브랜드 안 줄어듦', apply(me) { me.B += brandGain(me.B, 4); me.memberUntil = Math.max(me.memberUntil || 0, S.g + 25); } },
 };
 export const invDelay = kind => INV[kind].half ? Math.ceil(D().delay / 2) : D().delay;
+
+/* ---------- 경영 선택지 (밸런스 값은 BAL처럼 여기서 조정) ----------
+   attract: 내 가게 매력 배율 · seg: 손님 유형별 매력 배율 · costMul: 개당 원가 배율 · fixed: 월 고정비 증감 · qAdd: 손님이 느끼는 품질 */
+// ③ 월초 경영 방침: 달마다 한 번 고른다 (기회비용 — 하나를 잡으면 다른 하나를 놓는다)
+export const POLICIES = {
+  balance: { name: '기본 운영', desc: '특별히 힘주는 곳 없이 평소대로.', short: '변화 없음' },
+  cost:    { name: '원가 관리', desc: '재료 낭비를 줄이고 서비스를 간소화한다.', short: '원가 −4% · 매력 −5%', costMul: 0.96, attract: 0.95 },
+  growth:  { name: '고객 확보', desc: '시식·응대 인력을 늘려 손님을 끌어온다.', short: '매력 +8% · 고정비 +120만', attract: 1.08, fixed: 1200000 },
+  cash:    { name: '현금 확보', desc: '근무 일정을 줄이고 지출을 묶는다.', short: '고정비 −100만 · 매력 −8%', attract: 0.92, fixed: -1000000 },
+  quality: { name: '품질 집중', desc: '검수를 강화하고 좋은 재료를 쓴다.', short: '체감 품질 +0.5 · 원가 +5%', qAdd: 0.5, costMul: 1.05 },
+};
+// ④ 영업시간·인력: 언제든 바꿀 수 있고, 고정비는 영업한 날만큼 나눠서 붙는다
+export const HOURS = {
+  short:  { name: '단축 영업', desc: '저녁 장사를 접고 아르바이트를 줄인다.', short: '매력 −10% · 고정비 −150만/월', attract: 0.90, fixed: -1500000 },
+  normal: { name: '기본 영업', desc: '지금처럼 연다.', short: '변화 없음' },
+  long:   { name: '연장 영업', desc: '밤늦게까지 열고 아르바이트를 더 쓴다.', short: '매력 +12% · 고정비 +150만/월', attract: 1.12, fixed: 1500000 },
+};
+// ⑤ 상품 구성: 어떤 손님을 노릴지 고른다 (시장 세분화). 바꿀 때 진열 교체비가 들고 5일 뒤에 다시 바꿀 수 있다
+export const LINES = {
+  standard: { name: '기본 구성', desc: '두루 무난한 구성.', short: '변화 없음' },
+  value:    { name: '실속 라인', desc: '싼 묶음 상품을 앞에 둔다.', short: '알뜰형 +15% · 품질형 −12% · 유행형 −8%', seg: { thrift: 1.15, quality: 0.88, trend: 0.92 } },
+  premium:  { name: '프리미엄 라인', desc: '고급 상품을 앞에 둔다.', short: '품질형 +15% · 유행형 +12% · 알뜰형 −10% · 원가 +3%', seg: { quality: 1.15, trend: 1.12, thrift: 0.90 }, costMul: 1.03 },
+};
+export const LINE_COST = 2000000, LINE_CD = 5;
+// ② 판촉 행사: 한 번에 하나, 끝나고 5일 뒤에 다음 행사 (가격 탄력성 — 싸게 팔면 손님은 늘지만 한 개당 남는 돈은 준다)
+export const PROMOS = {
+  sale:   { name: '기간 할인 10%', note: '5일 · 전단 50만 · 브랜드 −1', cost: 500000, days: 5, priceMul: 0.9, meAttract: 1.06, seg: { thrift: 1.1 }, brand: -1,
+    lesson: '값을 10% 내리면 손님이 그보다 더 늘어야 매출이 는다. 알뜰형 손님이 많은 불황에 잘 듣는다.' },
+  bundle: { name: '3+1 묶음', note: '4일 · 손님 크게 증가 · 판매 1번에 원가 1.33배', cost: 0, days: 4, unitMul: 1.33, meAttract: 1.25, brand: 1,
+    lesson: '손님은 몰리지만 4개를 주고 3개 값을 받는다. 가격이 원가의 1.33배를 넘어야 남는다.' },
+  coupon: { name: '단골 쿠폰', note: '7일 · 100만 · 단골 손님 +30%', cost: 1000000, days: 7, seg: { loyal: 1.3, normal: 1.05 },
+    lesson: '새 손님보다 다니던 손님을 붙잡는 게 싸다. 단골 비중이 높을수록 효과가 크다.' },
+};
+export const PROMO_CD = 5;
+// ⑥ 자금 조달: 은행 대출 말고도 길이 있다 (부채와 지분의 차이)
+export const FUNDS = {
+  policy: { name: '정책자금 저리 대출', amount: 15000000, rate: 0.004, desc: '소상공인 정책자금. 은행보다 이자가 싸지만 한 판에 한 번, 신용 C 이상만 받을 수 있다.' },
+  equity: { name: '투자 유치', stake: 0.2, desc: '투자자에게 지분 20%를 넘기고 순자산의 25%를 받는다. 갚을 필요는 없지만 마지막 기업가치의 20%는 투자자 몫이다.' },
+};
+const pick = (tbl, k, d) => tbl[k] || tbl[d];
+export const myPolicy = () => pick(POLICIES, S.me.policy, 'balance');
+export const myHours = () => pick(HOURS, S.me.hours, 'normal');
+export const myLine = () => pick(LINES, S.me.line, 'standard');
+// 이번 달 추가 고정비의 월 단위 속도 (방침 + 영업시간)
+export const extraFixedRate = () => (myPolicy().fixed || 0) + (myHours().fixed || 0);
+// 손님 유형별 매력: 계약·상품 구성·진행 중 효과를 곱한다
+export function mySegMod() {
+  const out = {}, add = o => { if (o) for (const [k, v] of Object.entries(o)) out[k] = (out[k] || 1) * v; };
+  add(contractSegMod()); add(myLine().seg); for (const e of S.effects) add(e.seg);
+  return Object.keys(out).length ? out : null;
+}
+export const myAttractMul = () => effMul('meAttract') * S.me.storeMod * (myPolicy().attract || 1) * (myHours().attract || 1);
+export const myCostMul = () => (myPolicy().costMul || 1) * (myLine().costMul || 1);
+export const myPrice = () => Math.round(S.me.price * effMul('priceMul'));
 export const bankruptLine = () => S.cfg.bkLine ?? BANKRUPT_LINE;
 /* 경영 계약 효과 */
 export const hasC = c => S && S.cfg.contract === c;
@@ -190,7 +244,9 @@ export const contractAlive = () => !(hasC('nodebt') && S.me.everBorrowed);
 // 불황 속 확장: 위축·불황 때 투자 20% 할인
 export const invCost = kind => Math.round(INV[kind].cost * (hasC('expand') && inRecession() ? 0.8 : 1));
 // 불황 속 확장: 호황·성장 때 고정비 +10%
-export const fixedCost = () => FIXED * (hasC('expand') && S.phase <= 1 ? 1.1 : 1);
+export const baseFixed = () => FIXED * (hasC('expand') && S.phase <= 1 ? 1.1 : 1);
+// 화면에 보여 주는 이번 달 고정비: 기본 + 지금 고른 방침·영업시간 (실제 정산은 영업한 날만큼 나눠 붙는다)
+export const fixedCost = () => baseFixed() + extraFixedRate();
 // 불황 속 확장: 대출 한도 +1,000만
 export const creditLimit = () => CREDIT[S.me.credit].limit + (hasC('expand') && CREDIT[S.me.credit].limit > 0 ? 10000000 : 0);
 // 손님 유형별 내 가게 매력 보정
@@ -331,6 +387,23 @@ export const PEVENTS = {
     ],
   },
 };
+/* ① 경쟁사 공세 대응: 공세가 시작될 때 뜬다 (게임 이론 — 상대 할인에 똑같이 맞서면 둘 다 덜 남는다) */
+const evRv = () => (S.event && rivalById(S.event.who)) || leadRival() || S.main;
+PEVENTS.counter = {
+  get title() { const e = S.event || {}; return `${evRv().name}의 '${e.label || '할인'}' 공세, 어떻게 맞설까?`; },
+  get body() { const e = S.event || {}; return `${evRv().name}${josa(evRv().name, '이', '가')} ${e.days || 5}일 동안 값을 ${Math.round((1 - (e.mult || 0.85)) * 100)}% 내린다. 똑같이 내리면 손님은 지키지만 둘 다 덜 남는다(가격 전쟁). 버티면 마진은 지키고 가격에 예민한 손님을 잠시 내준다. 가격 말고 다른 무기로 맞설 수도 있다.`; },
+  def: 1,
+  options: [
+    { get label() { return `맞대응 할인 ${Math.round((1 - ((S.event && S.event.mult) || 0.85)) * 100)}%`; }, note: '공세 기간만 · 손님은 지키고 마진은 깎인다 · 상대 공세가 짧아진다', cost: 0,
+      apply() { const e = S.event, rv = evRv(); addEffect({ key: 'counter', label: `맞대응 할인 · 판매가 −${Math.round((1 - e.mult) * 100)}%`, priceMul: e.mult, days: e.days });
+        if (rv && rv.attackLeft > 2) rv.attackLeft -= 2; return `똑같이 값을 내렸다. ${rv ? rv.name + josa(rv.name, '은', '는') : '상대는'} 공세가 안 먹히자 2일 일찍 접을 기세다.`; } },
+    { label: '버틴다', note: '0원 · 마진 유지 · 알뜰형 손님을 잠시 내준다', cost: 0, apply() { return '가격을 지키며 공세가 끝나길 기다린다.'; } },
+    { label: '차별화 광고', note: '300만 · 브랜드 +3 · 품질형·유행형 손님 +15%', cost: 3000000,
+      apply() { const e = S.event; S.me.B += 3; addEffect({ key: 'counterAd', label: '차별화 광고 · 품질형·유행형 매력 +15%', seg: { quality: 1.15, trend: 1.15 }, days: (e.days || 5) + 3 }); return '가격 대신 "우리 물건이 낫다"로 맞섰다. 브랜드 +3.'; } },
+    { label: '단골 쿠폰 발송', note: '100만 · 단골 손님 +35%', cost: 1000000,
+      apply() { const e = S.event; addEffect({ key: 'counterLoyal', label: '단골 쿠폰 · 단골 매력 +35%', seg: { loyal: 1.35, normal: 1.05 }, days: (e.days || 5) + 2 }); return '단골에게 쿠폰을 보냈다. 다니던 손님부터 지킨다.'; } },
+  ],
+};
 export const RANDOM_EVENT_KEYS = Object.keys(PEVENTS).filter(k => PEVENTS[k].random);
 
 /* 외부 충격: 결정 없이 일정 기간 시장 전체(나·경쟁사 모두)에 영향 */
@@ -466,7 +539,7 @@ export function newGame(cfg) {
   const al = cfg.alloc || { q: 0, b: 0 };
   S = {
     cfg, rs: (cfg.seed >>> 0) || 1, g: 0, tick: 0, dayFrac: 0, dayShare: 0, phase: 2,
-    me: { price: 12000, Q: 5 + (cfg.qStep ?? ALLOC_Q) * al.q, B: 30 + (cfg.bStep ?? ALLOC_B) * al.b, cash: Math.round(30000000 * d.cash), debt: 0, emerg: 0, credit: 1, supplier: 1, supplierUntil: -1, locked: false, everBorrowed: false, profitStreak: 0, costMod: 1, storeMod: 1, remodels: 0, memberUntil: 0, loyal: 0.5, freeQ: cfg.freeQ === false ? 0 : (cfg.qStep ?? ALLOC_Q) * al.q },
+    me: { price: 12000, Q: 5 + (cfg.qStep ?? ALLOC_Q) * al.q, B: 30 + (cfg.bStep ?? ALLOC_B) * al.b, cash: Math.round(30000000 * d.cash), debt: 0, emerg: 0, credit: 1, supplier: 1, supplierUntil: -1, locked: false, everBorrowed: false, profitStreak: 0, costMod: 1, storeMod: 1, remodels: 0, memberUntil: 0, loyal: 0.5, policy: 'balance', hours: 'normal', line: 'standard', lineAt: -99, promoAt: -99, soft: 0, softUsed: false, equity: 0, freeQ: cfg.freeQ === false ? 0 : (cfg.qStep ?? ALLOC_Q) * al.q },
     rivals: [], gone: [], nextId: 1, tier: 1, entries: [],
     pending: [], mon: blankMon(), months: [], days: [], log: [], decisions: [], attacks: [], event: null,
     shownRp: 12000, lastLoggedPrice: 12000, ended: null, forced: {}, sched: [], startCash: Math.round(30000000 * d.cash),
@@ -533,7 +606,8 @@ export function engineTick() {
   const ph = PHASES[S.phase], me = S.me, m = S.mon;
   const open = openRivals(), n = 1 + open.length;
   // 이 거리의 가게들 (0번 = 내 가게)
-  const stores = [{ r: null, p: me.price, Q: me.Q, B: me.B, mod: effMul('meAttract') * me.storeMod, seg: contractSegMod(), style: 'me', L: me.loyal * (me.memberUntil > S.g ? 1.5 : 1) }]
+  const myP = myPrice();
+  const stores = [{ r: null, p: myP, Q: me.Q + (myPolicy().qAdd || 0), B: me.B, mod: myAttractMul(), seg: mySegMod(), style: 'me', L: me.loyal * (me.memberUntil > S.g ? 1.5 : 1) }]
     .concat(open.map(r => ({ r, p: priceOf(r), Q: r.Q, B: r.B, mod: 1, style: r.style, L: r.loyal })));
   const avgP = stores.reduce((s, x) => s + x.p, 0) / n;
   const tf = clamp(Math.pow(REF / avgP, 0.6), 0.5, 1.5);
@@ -567,8 +641,9 @@ export function engineTick() {
   const shareOf = i => total > 0 ? units[i] / total : 1 / n;
   const sM = shareOf(0), uM = units[0];
   const shockCost = effMul('cost'), shockCostMe = me.locked ? effMul('cost', e => e.key !== 'rawUp' && e.key !== 'fxUp') : shockCost;
-  const cM = unitCost(me.Q - me.freeQ) * me.supplier * me.costMod * shockCostMe;
-  me.cash += uM * (me.price - cM);
+  const cM = unitCost(me.Q - me.freeQ) * me.supplier * me.costMod * shockCostMe * myCostMul() * effMul('unitMul');
+  me.cash += uM * (myP - cM);
+  const xf = extraFixedRate() / (DPM * TICKS); me.cash -= xf; m.xFixed = (m.xFixed || 0) + xf;
   let uR = 0, rRev = 0, rVar = 0;
   S.dayU.all += total; S.dayU.me += uM;
   stores.forEach((st, i) => {
@@ -578,10 +653,10 @@ export function engineTick() {
     r.lastShare = S.dayU.all > 0 ? r.dayU / S.dayU.all : 1 / n;
     uR += u; rRev += u * st.p; rVar += u * c;
   });
-  m.rev += uM * me.price; m.var += uM * cM; m.uM += uM; m.uR += uR; m.rvRev += rRev; m.rvVar += rVar;
+  m.rev += uM * myP; m.var += uM * cM; m.uM += uM; m.uR += uR; m.rvRev += rRev; m.rvVar += rVar;
   m.visitors += visit.reduce((s, v) => s + v, 0); m.buyers += spawn.filter(x => x.buy).length * G; m.units += total; m.meVisit += visit[0];
   m.meBuy += spawn.filter(x => x.buy && x.t === 'me').length * G;
-  m.shareSum += sM; m.relSum += relShare(sM, n); m.nSum += n; m.ticks++; m.priceSum += me.price; m.rpSum += uR > 0 ? rRev / uR : (n > 1 ? (avgP * n - me.price) / (n - 1) : me.price);
+  m.shareSum += sM; m.relSum += relShare(sM, n); m.nSum += n; m.ticks++; m.priceSum += myP; m.rpSum += uR > 0 ? rRev / uR : (n > 1 ? (avgP * n - me.price) / (n - 1) : me.price);
   S.dayShare += sM; S.lastShare = S.dayU.all > 0 ? S.dayU.me / S.dayU.all : sM; S.dayN = (S.dayN || 0) + n;
   hooks.spawn(spawn);
   if (S.event && S.event.ticksLeft != null) {
@@ -643,6 +718,8 @@ export function startAttack(rv, mult, days, label, quiet) {
   hooks.sfx?.('attack');
   news(`${iga(rv.name)} '${label}' 공세를 시작했다.`, 'attack');
   hooks.slow(); hooks.tip('attack');
+  // ① 공세 대응 카드: 다른 결정 창이 떠 있으면 건너뛴다
+  if (!S.event) { S.event = { key: 'counter', g: S.g, ticksLeft: D().pauseDecide ? null : TICKS, who: rv.id, mult, days, label }; hooks.event(); }
 }
 
 export function rivalDecide() {
@@ -780,10 +857,10 @@ export function pickPhase(prev) {
 export function endMonth() {
   const me = S.me, m = S.mon, d = D();
   const mNo = S.months.length + 1;
-  const myFixed = fixedCost();
-  me.cash -= myFixed; m.fixed += myFixed;
+  const myFixed = baseFixed();
+  me.cash -= myFixed; m.fixed += myFixed + (m.xFixed || 0);   // 방침·영업시간 고정비는 틱마다 이미 현금에서 나갔다
   for (const r of openRivals()) r.cash -= FIXED;
-  const intr = me.debt * Math.max(0.002, 0.01 + d.rateAdd / 12 + effSum('rate')) + me.emerg * EMERG_RATE;
+  const intr = interestNow();
   me.cash -= intr; m.interest += intr;
   // 무차입 경영: 빚이 없는 동안 월말 현금에 예금 이자
   if (hasC('nodebt') && !me.everBorrowed && me.cash > 0) { const dep = Math.round(me.cash * 0.003); me.cash += dep; m.deposit = (m.deposit || 0) + dep; }
@@ -844,8 +921,8 @@ export function projectedMonth() {
   const m = S.mon, me = S.me, left = DPM * TICKS - m.ticks, lastRow = S.months[S.months.length - 1];
   const gross = m.rev - m.var;
   const rate = m.ticks >= 2 ? gross / m.ticks : lastRow ? (lastRow.rev - lastRow.var) / (DPM * TICKS) : 0;
-  const intr = me.debt * Math.max(0.002, 0.01 + D().rateAdd / 12 + effSum('rate')) + me.emerg * EMERG_RATE;
-  const opEst = gross + rate * left - fixedCost() - intr;
+  const intr = interestNow();
+  const opEst = gross + rate * left - baseFixed() - (m.xFixed || 0) - extraFixedRate() * left / (DPM * TICKS) - intr;
   return { gross, opEst, intr, rev: m.rev };
 }
 
@@ -875,7 +952,7 @@ export function invest(kind) {
 }
 export function borrow() {
   const me = S.me, lim = creditLimit();
-  if (me.debt + 10000000 > lim) return `신용 ${CREDIT[me.credit].g} 한도 ${fmtM(lim)}를 넘는다.`;
+  if (me.debt - (me.soft || 0) + 10000000 > lim) return `신용 ${CREDIT[me.credit].g} 한도 ${fmtM(lim)}를 넘는다.`;
   if (!me.everBorrowed) S.borrowedAt = S.g;
   if (S.cfg.contract === 'nodebt' && !me.everBorrowed) { worsenCredit(); news('무차입 경영 계약 실패: 은행 대출을 받았다. 약속을 어겨 신용등급이 내려갔다.', 'bad'); }
   me.debt += 10000000; me.cash += 10000000; me.everBorrowed = true;
@@ -891,10 +968,87 @@ export function repay() {
     me.emerg -= a; me.cash -= a;
     S.decisions.push({ g: S.g, kind: 'repay', text: `긴급 운전자금 ${fmtM(a)} 상환` }); news(`긴급 운전자금 ${fmtM(a)}을 갚았다.`, 'me'); return null;
   }
-  if (me.debt < 10000000) return '갚을 대출이 없다.';
-  if (me.cash < 10000000) return '현금이 부족하다. 1,000만이 필요하다.';
-  me.debt -= 10000000; me.cash -= 10000000;
-  S.decisions.push({ g: S.g, kind: 'repay', text: '대출 1,000만 상환' }); news('대출 1,000만을 갚았다.', 'me');
+  if (me.debt <= 0) return '갚을 대출이 없다.';
+  const amt = Math.min(10000000, me.debt);
+  if (me.cash < amt) return `현금이 부족하다. ${fmtM(amt)}이 필요하다.`;
+  me.debt -= amt; me.cash -= amt; me.soft = Math.min(me.soft || 0, me.debt);   // 은행 대출부터 갚고, 남은 건 정책자금
+  S.decisions.push({ g: S.g, kind: 'repay', text: `대출 ${fmtM(amt)} 상환` }); news(`대출 ${fmtM(amt)}을 갚았다.`, 'me');
+  return null;
+}
+
+// 이자: 은행 대출(정책자금 몫 제외) + 정책자금(저리) + 긴급 운전자금
+export function interestNow() {
+  const me = S.me, soft = Math.min(me.soft || 0, me.debt);
+  return (me.debt - soft) * Math.max(0.002, 0.01 + D().rateAdd / 12 + effSum('rate')) + soft * FUNDS.policy.rate + me.emerg * EMERG_RATE;
+}
+// ③ 월초 경영 방침: 한 달에 한 번 (결산 창에서 고른다)
+export function setPolicy(key) {
+  if (!POLICIES[key]) return '없는 방침이다.';
+  if (S.me.policy === key) return null;
+  if (S.me.policyM === S.months.length) return '경영 방침은 한 달에 한 번만 바꿀 수 있다.';
+  S.me.policy = key; S.me.policyM = S.months.length;
+  S.decisions.push({ g: S.g, kind: 'policy', text: `경영 방침: ${POLICIES[key].name}` });
+  news(`이번 달 경영 방침을 '${POLICIES[key].name}'(으)로 정했다. ${POLICIES[key].short}.`, 'me');
+  return null;
+}
+// ④ 영업시간·인력
+export function setHours(key) {
+  if (!HOURS[key]) return '없는 선택이다.';
+  if (S.me.hours === key) return null;
+  S.me.hours = key;
+  S.decisions.push({ g: S.g, kind: 'hours', text: `영업시간: ${HOURS[key].name}` });
+  news(`영업시간을 '${HOURS[key].name}'(으)로 바꿨다. ${HOURS[key].short}.`, 'me');
+  return null;
+}
+// ⑤ 상품 구성
+export function setLine(key) {
+  const me = S.me;
+  if (!LINES[key]) return '없는 구성이다.';
+  if (me.line === key) return null;
+  if (S.g < (me.lineAt ?? -99) + LINE_CD) return `진열을 바꾼 지 얼마 안 됐다. ${me.lineAt + LINE_CD - S.g}일 뒤에 다시 바꿀 수 있다.`;
+  if (me.cash < LINE_COST) return `현금이 부족하다. 진열 교체비 ${fmtM(LINE_COST)}이 필요하다.`;
+  me.cash -= LINE_COST; S.mon.invest += LINE_COST; me.line = key; me.lineAt = S.g;
+  S.decisions.push({ g: S.g, kind: 'line', text: `상품 구성: ${LINES[key].name} (${fmtM(LINE_COST)})` });
+  news(`상품 구성을 '${LINES[key].name}'(으)로 바꿨다. ${LINES[key].short}.`, 'me');
+  return null;
+}
+// ② 판촉 행사
+export const promoActive = () => S.effects.find(e => e.promo);
+export function startPromo(key) {
+  const me = S.me, pr = PROMOS[key];
+  if (!pr) return '없는 행사다.';
+  const cur = promoActive(); if (cur) return `'${cur.label.split(' · ')[0]}' 행사가 아직 진행 중이다.`;
+  if (S.g < (me.promoAt ?? -99)) return `행사를 연달아 열면 손님이 질린다. ${me.promoAt - S.g}일 뒤에 다시 열 수 있다.`;
+  if (me.cash < pr.cost) return `현금이 부족하다. ${fmtM(pr.cost)}이 필요하다.`;
+  me.cash -= pr.cost; S.mon.invest += pr.cost;
+  if (pr.brand) me.B = Math.max(0, me.B + pr.brand);
+  addEffect({ key: 'promo', promo: key, label: `${pr.name} · ${pr.note.split(' · ')[0]}`, priceMul: pr.priceMul, meAttract: pr.meAttract, unitMul: pr.unitMul, seg: pr.seg, days: pr.days });
+  me.promoAt = S.g + pr.days + PROMO_CD;
+  S.decisions.push({ g: S.g, kind: 'promo', text: `판촉: ${pr.name}` + (pr.cost ? ` (${fmtM(pr.cost)})` : '') });
+  news(`판촉 행사 '${pr.name}'을 시작했다. ${pr.lesson}`, 'me');
+  return null;
+}
+// ⑥ 자금 조달: 정책자금(저리 대출, 1회) · 투자 유치(지분, 1회)
+export function policyLoan() {
+  const me = S.me, f = FUNDS.policy;
+  if (me.softUsed) return '정책자금은 한 판에 한 번만 받을 수 있다.';
+  if (me.credit >= 2) return `신용 ${CREDIT[me.credit].g}로는 정책자금 심사를 통과하지 못한다 (B 이상).`;
+  if (!me.everBorrowed) S.borrowedAt = S.g;
+  if (S.cfg.contract === 'nodebt' && !me.everBorrowed) { worsenCredit(); news('무차입 경영 계약 실패: 정책자금도 빚이다. 신용등급이 내려갔다.', 'bad'); }
+  me.debt += f.amount; me.soft = (me.soft || 0) + f.amount; me.cash += f.amount; me.softUsed = true; me.everBorrowed = true;
+  S.decisions.push({ g: S.g, kind: 'loan', text: `정책자금 ${fmtM(f.amount)} (월 ${(f.rate * 100).toFixed(1)}%)` });
+  news(`정책자금 ${fmtM(f.amount)}을 받았다. 이자는 월 ${(f.rate * 100).toFixed(1)}%로 은행보다 싸다.`, 'me');
+  return null;
+}
+export const equityOffer = () => Math.max(10000000, Math.round((S.me.cash - S.me.debt - S.me.emerg) * 0.25 / 1000000) * 1000000);
+export function raiseEquity() {
+  const me = S.me, f = FUNDS.equity;
+  if (me.equity) return '투자는 이미 한 번 받았다.';
+  if (me.cash - me.debt - me.emerg < 20000000) return '순자산이 2,000만은 넘어야 투자자가 관심을 보인다.';
+  const amt = equityOffer();
+  me.cash += amt; me.equity = f.stake;
+  S.decisions.push({ g: S.g, kind: 'equity', text: `투자 유치 ${fmtM(amt)} · 지분 ${Math.round(f.stake * 100)}%` });
+  news(`투자자에게 지분 ${Math.round(f.stake * 100)}%를 넘기고 ${fmtM(amt)}을 받았다. 갚을 필요는 없지만 마지막 기업가치의 ${Math.round(f.stake * 100)}%는 투자자 몫이다.`, 'me');
   return null;
 }
 
@@ -905,7 +1059,8 @@ export function evaluate() {
   const last3 = months.slice(-3).map(r => r.rel ?? r.share);
   const shareEnd = avg(last3);
   const value = capital + Math.max(0, me.B - S.startB) * BAL.valueBrand + (me.book || 0) * BAL.valueBook + Math.max(0, shareEnd - 0.5) * BAL.valueShare;
-  const gain = value - S.startCash;
+  const investorCut = (me.equity || 0) * Math.max(0, value);   // 투자 유치: 마지막 기업가치 중 투자자 지분
+  const gain = value - investorCut - S.startCash;
   const grades = ['D', 'C', 'B', 'A', 'S'];
   // 등급은 운(시장)이 아니라 결정의 차이로 매긴다: 같은 시장·난도에서 가격 12,000원으로 아무것도 안 한 가게(기준선)와 비교
   if (S.baseGain == null) S.baseGain = S.cfg.baseline === false ? 0 : baselineGain(S.cfg);
@@ -921,7 +1076,7 @@ export function evaluate() {
     else if (c === 'expand') { const dd = S.days.filter(x => x.phase >= 3); contractOk = dd.length > 0 && avg(dd.map(x => x.rel)) >= 0.5; }
     if (contractOk && gi < 4) gi++;
   }
-  return { clear, capital, value, gain, baseGain: S.baseGain, edge, grade: clear ? grades[gi] : 'F', contractOk, shareAvg: avg(months.map(r => r.share)) };
+  return { clear, capital, value, investorCut, gain, baseGain: S.baseGain, edge, grade: clear ? grades[gi] : 'F', contractOk, shareAvg: avg(months.map(r => r.share)) };
 }
 // 같은 시장의 기준선: 지금 판(S)을 건드리지 않도록 따로 돌리고 되돌린다
 export function baselineGain(cfg) {
