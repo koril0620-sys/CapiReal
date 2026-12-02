@@ -1,7 +1,9 @@
 // 화면·입력·소리 (게임 규칙과 계산은 engine.js)
 import {
-  ADVISORS, BAL, ALLOC_B, ALLOC_Q, BANKRUPT_LINE, BASE, BASKET, CEO, CONTRACTS, CONV, CONV_BASE, CREDIT, D, DIFF, DPM, EMERG_LIMIT, EMERG_RATE, ENTRANTS, ENTRANT_IMG, ESC, FIXED, INV, MAIN_COLORS, MAX_RIVALS, MONTHS, PEVENTS, PHASES, RANDOM_EVENT_KEYS, REF, RIVAL_CEO, S, SAVE_KEY, SAVE_VER, SEC_DAY, SEGS, SEG_MIX, SHOCKS, TICKS, TRAFFIC, TRANS, UPC, addEffect, attract, avg, bankruptLine, bankruptRival, blankMon, borrow, canPay, clamp, constructEntrant, contractAlive, contractMilestones, contractSegMod, creditLimit, dateLabel, dateOf, decideOne, effMul, effSum, endDay, endGame, endMonth, engineTick, evaluate, fixedCost, fmtM, fmtS, fmtWon, hasC, hooks, iga, inRecession, invCost, invDelay, invest, isPaused, josa, leadRival, locked, man, marketSize, mkEntrant, mkRival, newGame, news, openCount, openEntrant, openRivals, pauses, pct, pickPhase, priceOf, projectedMonth, rand, rand2, rand3, rand4, rand5, relShare, repay, resolveEvent, restore, rivalById, rivalDecide, rivalPrice, rivalSay, runScheduled, scheduleExtraEvents, segMix, segProbs, setPrice, setS, shownPrice, simulate, snapshot, startAttack, unitCost, worsenCredit,
+  ADVISORS, BAL, ALLOC_B, ALLOC_Q, BANKRUPT_LINE, BASE, BASKET, CEO, CONTRACTS, CONV, CONV_BASE, CREDIT, D, DIFF, DPM, EMERG_LIMIT, EMERG_RATE, ENTRANTS, ENTRANT_IMG, ESC, FIXED, INV, MAIN_COLORS, MAX_RIVALS, MONTHS, PEVENTS, PHASES, RANDOM_EVENT_KEYS, REF, RIVAL_CEO, S, SAVE_KEY, SAVE_VER, SEC_DAY, SEGS, SEG_MIX, SHOCKS, TICKS, TRAFFIC, TRANS, UPC, addEffect, attract, avg, bankruptLine, bankruptRival, blankMon, borrow, canPay, clamp, companyValue, constructEntrant, contractAlive, contractMilestones, contractSegMod, creditLimit, dateLabel, dateOf, decideOne, effMul, effSum, endDay, endGame, endMonth, engineTick, evaluate, fixedCost, fmtM, fmtS, fmtWon, hasC, hooks, iga, inRecession, invCost, invDelay, invest, isPaused, josa, leadRival, locked, man, marketSize, mkEntrant, mkRival, newGame, news, openCount, openEntrant, openRivals, pauses, pct, pickPhase, priceOf, projectedMonth, rand, rand2, rand3, rand4, rand5, relShare, repay, resolveEvent, restore, rivalById, rivalDecide, rivalPrice, rivalSay, runScheduled, scheduleExtraEvents, segMix, segProbs, setPrice, setS, shownPrice, simulate, snapshot, startAttack, unitCost, worsenCredit,
 } from './engine.js';
+import { GATE_WAIT_MS, RoomSession, makeCode, startCheck, waitingFor, watchLobby } from './multi.js';
+import { mpKey, mpMode, mpTransport } from './net.js';
 
 const $ = s => document.querySelector(s);
 
@@ -359,6 +361,7 @@ hooks.banner = row => {
   pauses.add('settle');
   el('settleModal').hidden = false;
   el('stOk').focus({ preventScroll: true });
+  gate = null; mpProgress(true);   // 멀티플레이: 이 달 말에 닿았다고 알린다
 };
 // 손님 유형표: 유형 · 거리 비중 · 내 점유율(막대) · 숫자
 function renderSegs(box, mix, share, prevShare) {
@@ -369,7 +372,7 @@ function renderSegs(box, mix, share, prevShare) {
   }
   if (box.dataset.h !== h) { box.innerHTML = h; box.dataset.h = h; }
 }
-function closeSettle() { el('settleModal').hidden = true; pauses.delete('settle'); if (S && S.settleOpen) { S.settleOpen = null; autosave(); } }
+function closeSettle() { el('settleModal').hidden = true; pauses.delete('settle'); el('stWait').hidden = true; el('stOk').disabled = false; el('stOk').textContent = '확인하고 다음 달로'; if (S && S.settleOpen) { S.settleOpen = null; autosave(); } }
 let shownEventKey = null;
 hooks.event = () => {
   const modal = $('#eventModal');
@@ -391,8 +394,8 @@ hooks.event = () => {
   modal.hidden = false;
   if (!timed) pauses.add('event');
 };
-hooks.end = () => { hooks.sfx(S.ended === 'clear' ? 'clear' : 'bankrupt'); clearSave(); pauses.add('end'); closeSettle(); $('#toast').innerHTML = ''; showReport(); };
-hooks.day = autosave;
+hooks.end = () => { hooks.sfx(S.ended === 'clear' ? 'clear' : 'bankrupt'); if (!S.cfg.noSave) clearSave(); mpProgress(true); pauses.add('end'); closeSettle(); $('#toast').innerHTML = ''; showReport(); };
+hooks.day = () => { autosave(); mpProgress(); };
 window.addEventListener('pagehide', autosave);
 document.addEventListener('visibilitychange', () => { if (document.hidden) autosave(); });
 
@@ -615,7 +618,7 @@ document.addEventListener('keydown', e => {
   if (!el('startScreen').hidden || !el('guide').hidden || frontOpen()) return;
   if (!el('settleModal').hidden) {
     if (!el('ledger').hidden) { if (e.key === 'l' || e.key === 'L' || e.key === 'Escape') closeLedger(); return; }
-    if (e.code === 'Space' || e.key === 'Enter') { e.preventDefault(); closeSettle(); }
+    if (e.code === 'Space' || e.key === 'Enter') { e.preventDefault(); continueSettle(); }
     else if (e.key === 'l' || e.key === 'L') { renderLedger(); el('autoPauseWrap').hidden = true; el('ledger').hidden = false; }
     return;
   }
@@ -635,7 +638,7 @@ function openLedger() {
 }
 function closeLedger() { el('ledger').hidden = true; pauses.delete('ledger'); }
 el('btnLedger').addEventListener('click', openLedger);
-el('stOk').addEventListener('click', closeSettle);
+el('stOk').addEventListener('click', () => continueSettle());
 el('stLedger').addEventListener('click', () => { renderLedger(); el('autoPauseWrap').hidden = true; el('ledger').hidden = false; });
 el('ledgerClose').addEventListener('click', closeLedger);
 function renderLedger() {
@@ -752,6 +755,7 @@ function resetAi(btnId, boxId, label) { const b = el(btnId); b.hidden = false; b
 /* ---------- 결과 리포트 ---------- */
 function showReport() {
   const r = evaluate(), me = S.me, months = S.months;
+  el('rpMpLeave').hidden = !(S.cfg.mp && MP.sess); renderReportRank();
   const endM = months.length;
   const titles = { clear: '12개월 생존', bankrupt: `파산 · 순자산이 파산선 ${fmtM(bankruptLine())} 아래 (${endM}월 말)` };
   el('rpGrade').textContent = r.grade;
@@ -954,16 +958,16 @@ el('btnStart').addEventListener('click', () => {
   const rnd = seedMode === 'rand', seed = rnd ? randomSeed() : (parseInt(el('seedIn').value, 10) || 1024);
   begin({ diff: pick.diff, adv: pick.adv, contract: pick.contract, seed, randomMarket: rnd, alloc: { ...pick.alloc } });
 });
-el('rpRandom').addEventListener('click', () => begin({ ...S.cfg, seed: randomSeed(), randomMarket: true }));
+el('rpRandom').addEventListener('click', () => { const c = soloCfg(); mpEnd(); begin({ ...c, seed: randomSeed(), randomMarket: true }); });
 el('guideOk').addEventListener('click', () => { store('capi.guided', 1); el('guide').hidden = true; pauses.delete('guide'); });
-el('rpRetry').addEventListener('click', () => begin({ ...S.cfg }));
-el('rpNew').addEventListener('click', () => { el('report').hidden = true; el('startScreen').hidden = false; pauses.add('start'); });
+el('rpRetry').addEventListener('click', () => { const c = soloCfg(); mpEnd(); begin(c); });
+el('rpNew').addEventListener('click', () => { mpEnd(); el('report').hidden = true; el('startScreen').hidden = false; pauses.add('start'); });
 el('rpLedger').addEventListener('click', () => { renderLedger(); el('autoPauseWrap').hidden = true; el('ledger').hidden = false; });
 
 /* ---------- 입장(닉네임 게스트) · 모드 선택 · 멀티플레이 로비/대기실(디자인 미리보기) ---------- */
 const FRONT = ['entryScreen', 'modeScreen', 'lobbyScreen', 'roomScreen'];
 const frontOpen = () => FRONT.some(id => !el(id).hidden);
-function showFront(id) { FRONT.concat(['startScreen']).forEach(x => { el(x).hidden = x !== id; }); if (id === 'modeScreen') renderResume(); }
+function showFront(id) { FRONT.concat(['startScreen']).forEach(x => { el(x).hidden = x !== id; }); if (id === 'modeScreen') renderResume(); if (id !== 'lobbyScreen') stopLobbyWatch(); }
 const FACE_BG = ['#f0b44c', '#a495ff', '#4cc9b0', '#f08cc0', '#b8e04a', '#ff7a5c', '#6fb3ff', '#e0c070'];
 const FACE_HAIR = ['#2b2f3a', '#3a2a1c', '#141414', '#d9a441', '#6b3b2a', '#1c1420'];
 function faceOf(nick) {
@@ -1047,6 +1051,7 @@ function chipGroup(boxId, items, get, set) {
     box.append(b);
   }
 }
+// 실시간 서버가 없을 때만 쓰는 예시 (디자인 미리보기)
 const DEMO_ROOMS = [
   { name: '경제 2반 대결', host: '민지', n: 3, max: 4, diff: 'basic', market: '랜덤 시장' },
   { name: '불황 버티기 연습', host: '서준', n: 1, max: 6, diff: 'hard', market: '시장 2048번' },
@@ -1056,35 +1061,120 @@ const DEMO_PLAYERS = [
   { nick: '민지', q: 7, b: 3, ready: true }, { nick: '서준', q: 2, b: 8, ready: false }, { nick: '하린', q: 5, b: 5, ready: true },
   { nick: '도현', q: 10, b: 0, ready: true }, { nick: '유나', q: 4, b: 6, ready: false },
 ];
-const makeCode = () => { const A = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; let c = ''; for (let i = 0; i < 6; i++) c += A[Math.floor(Math.random() * A.length)]; return c; };
+
+/* ---------- 실시간 연결 (net.js · multi.js) ----------
+   키(VITE_SUPABASE_URL·VITE_SUPABASE_ANON_KEY)가 없으면 MP.mode가 null이고, 로비·대기실은 예시 화면으로 남는다. */
+const MP = { mode: mpMode(), sess: null, view: null, game: false, lobbyW: null, lobbyWBusy: false, rooms: null, busy: false };
+const MP_MODE_TEXT = { supabase: '실시간 연결', local: '개발용 연결 (같은 브라우저의 탭끼리)' };
+const mpGame = () => !!(MP.game && MP.sess && S && S.cfg.mp);
+function mpSetup() {
+  const pill = el('modeMultiPill');
+  pill.textContent = MP.mode ? '실시간' : '미리보기'; pill.className = 'pill ' + (MP.mode ? 'good' : 'warn');
+}
+function noteBox(id, text, kind) { const n = el(id); n.textContent = text; n.className = 'preview-note' + (kind ? ' ' + kind : ''); }
+function setMsg(id, text, err) { const m = el(id); m.className = 'note' + (err ? ' err' : ''); m.textContent = text; }
+function newSession(t) {
+  return new RoomSession({
+    transport: t, key: mpKey(),
+    onChange: v => { MP.view = v; mpChanged(); },
+    onStart: r => mpBegin(r),
+    onClosed: msg => { MP.sess = null; MP.view = null; toast(msg); if (!el('roomScreen').hidden) { showFront('lobbyScreen'); renderLobby(); } },
+    onStatus: st => { if ((st === 'CHANNEL_ERROR' || st === 'TIMED_OUT') && MP.sess && MP.sess.me) toast('실시간 연결이 흔들린다. 다시 잇는 중…'); },
+  });
+}
+const meInfo = () => ({ nick: profile ? profile.nick : '사장님', q: room.alloc.q, b: room.alloc.b, ready: false });
+async function startLobbyWatch() {
+  if (!MP.mode || MP.lobbyW || MP.lobbyWBusy) return;
+  MP.lobbyWBusy = true;
+  try {
+    const t = await mpTransport();
+    if (el('lobbyScreen').hidden || MP.busy) return;   // 방을 여는 중이면 lobby 채널을 방장 알림에 양보한다 (같은 주제의 채널은 하나만)
+    MP.lobbyW = watchLobby(t, mpKey(), rooms => { MP.rooms = rooms; if (!el('lobbyScreen').hidden) renderRooms(); });
+  } catch (e) { noteBox('lobbyNote', '실시간 서버에 연결하지 못했다. 잠시 뒤 다시 들어와 보자.', 'err'); }
+  finally { MP.lobbyWBusy = false; }
+}
+async function stopLobbyWatch() { const w = MP.lobbyW; MP.lobbyW = null; MP.rooms = null; if (w) await w.leave(); }
+async function mpEnd() {
+  MP.game = false; gate = null;
+  el('mpCard').hidden = true; el('rpMpWrap').hidden = true; el('rpMpLeave').hidden = true;
+  const s = MP.sess; MP.sess = null; MP.view = null;
+  if (s) await s.leave();
+}
+window.addEventListener('pagehide', () => { if (MP.sess) MP.sess.leave(); if (MP.lobbyW) MP.lobbyW.leave(); });
+
+function roomRow(r, onJoin) {
+  const row = document.createElement('div'); row.className = 'room-row';
+  const t = document.createElement('b'); t.textContent = r.name;
+  const seats = document.createElement('span'); seats.className = 'seats'; for (let i = 0; i < r.max; i++) { const d = document.createElement('i'); if (i < r.n) d.className = 'on'; seats.append(d); }
+  const meta = document.createElement('span'); meta.className = 'note'; meta.textContent = `방장 ${r.hostNick} · ${DIFF[r.diff].name} · ${r.marketLabel} · ${r.n}/${r.max}명 `; meta.append(seats);
+  const full = r.n >= r.max;
+  const b = document.createElement('button'); b.type = 'button'; b.className = full ? 'ghost' : 'primary'; b.textContent = full ? '가득 참' : '참가'; b.disabled = full;
+  b.addEventListener('click', onJoin);
+  row.append(t, meta, b); return row;
+}
+function renderRooms() {
+  const list = el('roomList'); list.innerHTML = '';
+  if (!MP.mode) {
+    for (const r of DEMO_ROOMS) list.append(roomRow({ ...r, hostNick: r.host, marketLabel: r.market },
+      () => enterRoom({ name: r.name, host: false, hostName: r.host, max: r.max, diff: r.diff, market: r.market === '랜덤 시장' ? 'rand' : 'num', seed: 2048, demo: true, code: makeCode() })));
+    return;
+  }
+  if (MP.rooms == null) { const n = document.createElement('div'); n.className = 'note'; n.textContent = '공개 방을 불러오는 중…'; list.append(n); return; }
+  if (!MP.rooms.length) { const n = document.createElement('div'); n.className = 'note'; n.textContent = '지금 열린 공개 방이 없다. 방을 만들고 코드를 친구에게 알려 주자.'; list.append(n); return; }
+  for (const r of MP.rooms) list.append(roomRow({ ...r, marketLabel: r.market === 'rand' ? '랜덤 시장' : `시장 ${r.seed}번` }, () => joinReal(r.code)));
+}
 function renderLobby() {
   chipGroup('rmMax', [[2, '2명'], [3, '3명'], [4, '4명'], [6, '6명']], () => room.max, v => { room.max = v; });
   chipGroup('rmDiff', Object.entries(DIFF).map(([k, v]) => [k, v.name]), () => room.diff, v => { room.diff = v; });
   chipGroup('rmMarket', [['rand', '랜덤 시장'], ['num', '번호로 고르기']], () => room.market, v => { room.market = v; el('rmSeed').hidden = v !== 'num'; });
   el('rmSeed').hidden = room.market !== 'num';
   if (!el('rmName').value && profile) el('rmName').placeholder = `${profile.nick} 사장님의 방`;
-  const list = el('roomList'); list.innerHTML = '';
-  for (const r of DEMO_ROOMS) {
-    const row = document.createElement('div'); row.className = 'room-row';
-    const t = document.createElement('b'); t.textContent = r.name;
-    const seats = document.createElement('span'); seats.className = 'seats'; for (let i = 0; i < r.max; i++) { const d = document.createElement('i'); if (i < r.n) d.className = 'on'; seats.append(d); }
-    const meta = document.createElement('span'); meta.className = 'note'; meta.textContent = `방장 ${r.host} · ${DIFF[r.diff].name} · ${r.market} · ${r.n}/${r.max}명 `; meta.append(seats);
-    const b = document.createElement('button'); b.type = 'button'; b.className = r.n >= r.max ? 'ghost' : 'primary'; b.textContent = r.n >= r.max ? '가득 참' : '참가'; b.disabled = r.n >= r.max;
-    b.addEventListener('click', () => enterRoom({ name: r.name, host: false, hostName: r.host, max: r.max, diff: r.diff, market: r.market === '랜덤 시장' ? 'rand' : 'num', seed: 2048, demo: true, code: makeCode() }));
-    row.append(t, meta, b); list.append(row);
-  }
+  el('roomListPill').textContent = MP.mode ? '실시간' : '예시';
+  if (MP.mode) { noteBox('lobbyNote', `${MP_MODE_TEXT[MP.mode]} · 같은 방 코드로 모인 사람끼리 같은 시장에서 동시에 시작한다.`, 'live'); startLobbyWatch(); }
+  else noteBox('lobbyNote', '실시간 서버가 아직 연결되지 않아 디자인 미리보기로 보인다. 아래 공개 방과 참가자는 예시다.');
+  renderRooms();
 }
-el('rmCreate').addEventListener('click', () => {
-  const nm = el('rmName').value.trim() || el('rmName').placeholder || '같은 시장 대결';
+el('rmCreate').addEventListener('click', async () => {
+  const nm = (el('rmName').value.trim() || el('rmName').placeholder || '같은 시장 대결').slice(0, 16);
   const seed = parseInt(el('rmSeed').value, 10) || 1024;
-  enterRoom({ name: nm.slice(0, 16), host: true, hostName: profile ? profile.nick : '나', max: room.max, diff: room.diff, market: room.market, seed, pub: el('rmPublic').checked, demo: false, code: makeCode() });
+  const cfg = { name: nm, max: room.max, diff: room.diff, market: room.market, seed, pub: el('rmPublic').checked };
+  if (!MP.mode) return enterRoom({ ...cfg, host: true, hostName: profile ? profile.nick : '나', demo: false, code: makeCode() });
+  if (MP.busy) return;
+  MP.busy = true; el('rmCreate').disabled = true; setMsg('rmMsg', '방을 여는 중…');
+  room.alloc = { ...pick.alloc };
+  try {
+    await stopLobbyWatch();
+    const t = await mpTransport();
+    for (let i = 0; ; i++) {
+      const s = newSession(t);
+      try { await s.create({ ...cfg, code: makeCode() }, meInfo()); MP.sess = s; MP.view = s.view(); break; }
+      catch (e) { if (!e.retry || i >= 2) throw e; }
+    }
+    setMsg('rmMsg', '');
+    enterRealRoom();
+  } catch (e) { setMsg('rmMsg', e.message || '방을 열지 못했다.', true); setTimeout(startLobbyWatch, 0); }
+  finally { MP.busy = false; el('rmCreate').disabled = false; }
 });
-el('joinCode').addEventListener('input', e => { e.target.value = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6); el('joinMsg').className = 'note'; el('joinMsg').textContent = '친구에게 받은 6자리 코드를 넣는다.'; });
+async function joinReal(c) {
+  if (MP.busy) return;
+  MP.busy = true; el('joinGo').disabled = true; setMsg('joinMsg', `'${c}' 방을 찾는 중…`);
+  room.alloc = { ...pick.alloc };
+  try {
+    const s = newSession(await mpTransport());
+    await s.join(c, meInfo());
+    MP.sess = s; MP.view = s.view();
+    setMsg('joinMsg', '친구에게 받은 6자리 코드를 넣는다.');
+    enterRealRoom();
+  } catch (e) { setMsg('joinMsg', e.message || '방에 들어가지 못했다.', true); }
+  finally { MP.busy = false; el('joinGo').disabled = false; }
+}
+el('joinCode').addEventListener('input', e => { e.target.value = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6); setMsg('joinMsg', '친구에게 받은 6자리 코드를 넣는다.'); });
 el('joinCode').addEventListener('keydown', e => { if (e.key === 'Enter') el('joinGo').click(); });
 el('joinGo').addEventListener('click', () => {
   const c = el('joinCode').value;
-  if (c.length !== 6) { el('joinMsg').className = 'note err'; el('joinMsg').textContent = '방 코드는 6자리다.'; return; }
-  el('joinMsg').className = 'note'; el('joinMsg').textContent = `'${c}' 방을 찾는 중… (미리보기: 예시 방으로 들어간다)`;
+  if (c.length !== 6) return setMsg('joinMsg', '방 코드는 6자리다.', true);
+  if (MP.mode) return joinReal(c);
+  setMsg('joinMsg', `'${c}' 방을 찾는 중… (미리보기: 예시 방으로 들어간다)`);
   setTimeout(() => enterRoom({ name: `${c} 방`, host: false, hostName: '민지', max: 4, diff: 'basic', market: 'rand', seed: 2048, demo: true, code: c }), 600);
 });
 
@@ -1094,7 +1184,17 @@ function enterRoom(cfg) {
   el('roomDemo').checked = room.demo;
   showFront('roomScreen'); renderRoom();
 }
+function enterRealRoom() {
+  Object.assign(room, { ready: false, demo: false });
+  showFront('roomScreen'); renderRoom();
+}
+// 실시간 방이면 방 설정을 방장의 presence에서 읽는다
+function syncRoomFromView() {
+  const v = MP.view; if (!v || !v.room) return;
+  Object.assign(room, { name: v.room.name, max: v.room.max, diff: v.room.diff, market: v.room.market, seed: v.room.seed, pub: v.room.pub, code: v.code, host: MP.sess.isHost, hostName: v.host.nick });
+}
 function roomPlayers() {
+  if (MP.sess) return (MP.view ? MP.view.players : []).map(p => ({ nick: p.nick, q: p.q, b: p.b, ready: p.ready, me: p.me, host: p.host }));
   const me = { nick: profile ? profile.nick : '나', q: room.alloc.q, b: room.alloc.b, ready: room.ready, me: true, host: room.host };
   const others = room.demo ? DEMO_PLAYERS.filter(p => !profile || p.nick !== profile.nick) : [];
   let list;
@@ -1103,7 +1203,13 @@ function roomPlayers() {
   return list.slice(0, room.max);
 }
 function renderRoom() {
+  const live = !!MP.sess;
+  if (live) syncRoomFromView();
   el('roomTitle').textContent = room.name; el('roomCode').textContent = room.code;
+  el('roomDemoWrap').hidden = live;
+  if (live) noteBox('roomNote', `${MP_MODE_TEXT[MP.mode]} · 방 코드 ${room.code}를 친구에게 알려 주자. 모두 준비하면 방장이 시작한다.`, 'live');
+  else noteBox('roomNote', '디자인 미리보기 · 실시간 서버가 연결되지 않아 다른 참가자는 들어오지 않는다.');
+  el('rankPreviewPill').hidden = live;
   const ps = roomPlayers();
   el('roomStatus').textContent = `대기 중 · ${ps.length}/${room.max}명 · ${room.host ? '내가 방장' : `방장 ${room.hostName}`}`;
   const box = el('players'); box.innerHTML = '';
@@ -1121,7 +1227,7 @@ function renderRoom() {
   for (let i = ps.length; i < room.max; i++) { const d = document.createElement('div'); d.className = 'player empty'; d.textContent = `빈 자리 · 코드 ${room.code}를 공유해 초대`; box.append(d); }
   kv(el('roomSettings'), [
     ['난도', DIFF[room.diff].name], ['시장', room.market === 'rand' ? '랜덤 (시작할 때 공개)' : `${room.seed}번`], ['인원', `최대 ${room.max}명`],
-    ['공개', room.pub === false ? '비공개 (코드로만)' : '공개 방 목록'], ['순위 기준', '12개월 뒤 기업가치'], ['시간', '방 전체가 같은 속도'],
+    ['공개', room.pub === false ? '비공개 (코드로만)' : '공개 방 목록'], ['순위 기준', '12개월 뒤 기업가치'], ['시간', '배속은 각자 · 월말마다 모두 맞춘다'], ['경영 계약', '없음 (같은 조건)'],
   ]);
 
   el('raQ').textContent = room.alloc.q; el('raB').textContent = room.alloc.b;
@@ -1130,31 +1236,120 @@ function renderRoom() {
 
   el('roomReady').textContent = room.ready ? '준비 취소' : '준비 완료';
   el('roomReady').className = room.ready ? 'ghost' : 'primary';
-  const allReady = ps.every(p => p.ready), enough = ps.length >= 2;
   el('roomStart').hidden = !room.host;
-  el('roomStart').disabled = true;
-  el('startNote').textContent = !room.host ? '방장이 시작하면 모두 함께 1월 1일차로 들어간다.' : !enough ? '2명 이상 모여야 시작할 수 있다.' : !allReady ? '모두 준비하면 시작할 수 있다.' : '모두 준비됐다. (미리보기라 실제 시작은 실시간 연결 후에 열린다)';
-  // 게임 중 순위판 미리보기
+  if (live) {
+    const chk = startCheck(ps, room.max);
+    el('roomStart').disabled = !room.host || !chk.ok;
+    el('startNote').textContent = !room.host ? '방장이 시작하면 모두 함께 1월 1일차로 들어간다.' : chk.why;
+  } else {
+    const allReady = ps.every(p => p.ready), enough = ps.length >= 2;
+    el('roomStart').disabled = true;
+    el('startNote').textContent = !room.host ? '방장이 시작하면 모두 함께 1월 1일차로 들어간다.' : !enough ? '2명 이상 모여야 시작할 수 있다.' : !allReady ? '모두 준비하면 시작할 수 있다.' : '모두 준비됐다. (미리보기라 실제 시작은 실시간 서버를 연결한 뒤에 열린다)';
+  }
+  // 게임 중 순위판 모양 (실시간 방이면 지금 참가자로, 값은 시작 뒤에 채워진다)
   const rk = el('rankPreview'); rk.innerHTML = '';
   const vals = [4820, 4310, 3990, 3550, 3120, 2600];
   ps.forEach((p, i) => {
     const r = document.createElement('div'); r.className = 'rank-row' + (p.me ? ' me-r' : '');
-    const a = document.createElement('span'); a.className = 'rk'; a.textContent = i + 1;
+    const a = document.createElement('span'); a.className = 'rk'; a.textContent = live ? '·' : i + 1;
     const im = document.createElement('img'); im.alt = ''; im.src = faceOf(p.nick);
     const n = document.createElement('span'); n.textContent = p.nick; n.style.overflow = 'hidden'; n.style.textOverflow = 'ellipsis'; n.style.whiteSpace = 'nowrap';
-    const v = document.createElement('span'); v.className = 'num'; v.textContent = `${vals[i].toLocaleString('ko-KR')}만 · 5월`;
+    const v = document.createElement('span'); v.className = 'num'; v.textContent = live ? '시작 전' : `${vals[i].toLocaleString('ko-KR')}만 · 5월`;
     r.append(a, im, n, v); rk.append(r);
   });
 }
+const mpReport = () => { if (MP.sess) MP.sess.report({ ready: room.ready, q: room.alloc.q, b: room.alloc.b }, true); };
 [['raQm', 'q', -1], ['raQp', 'q', 1], ['raBm', 'b', -1], ['raBp', 'b', 1]].forEach(([id, k, dv]) => el(id).addEventListener('click', () => {
-  const a = room.alloc, nv = a[k] + dv; if (nv < 0 || (dv > 0 && a.q + a.b >= ALLOC_TOTAL)) return; a[k] = nv; renderRoom();
+  const a = room.alloc, nv = a[k] + dv; if (nv < 0 || (dv > 0 && a.q + a.b >= ALLOC_TOTAL)) return; a[k] = nv; mpReport(); renderRoom();
 }));
-el('roomReady').addEventListener('click', () => { room.ready = !room.ready; renderRoom(); });
+el('roomReady').addEventListener('click', () => { room.ready = !room.ready; mpReport(); renderRoom(); });
 el('roomDemo').addEventListener('change', e => { room.demo = e.target.checked; renderRoom(); });
-el('roomLeave').addEventListener('click', () => { showFront('lobbyScreen'); renderLobby(); });
+el('roomLeave').addEventListener('click', async () => { await mpEnd(); showFront('lobbyScreen'); renderLobby(); });
+el('roomStart').addEventListener('click', () => {
+  if (!MP.sess || !MP.sess.isHost || !startCheck(roomPlayers(), room.max).ok) return;
+  MP.sess.start(room.market === 'rand' ? randomSeed() : room.seed);
+});
 el('roomCopy').addEventListener('click', async () => {
   try { await navigator.clipboard.writeText(room.code); toast(`방 코드 ${room.code}를 복사했다.`); } catch (e) { toast(`방 코드: ${room.code}`); }
 });
+
+/* ---------- 멀티플레이 게임: 같은 시장으로 시작 · 진행 알리기 · 순위판 · 월말 맞추기 ---------- */
+function mpBegin(r) {
+  MP.game = true; gate = null;
+  showFront(null);
+  begin({ diff: r.diff, adv: 'analyst', contract: 'none', seed: r.seed, randomMarket: r.market === 'rand', alloc: { ...room.alloc }, noSave: true, mp: { code: MP.sess.code, name: r.name } });
+  el('mpCard').hidden = false; el('mpCode').textContent = MP.sess.code;
+  mpProgress(true); renderMpRank();
+  toast(`'${r.name}' 시작 · 모두 시장 ${r.seed}번에서 1월 1일차로 들어왔다.`);
+}
+// 하루·월말·끝날 때 내 진행을 방에 알린다 (기업가치는 판 중간에도 같은 식으로 계산)
+function mpProgress(now) {
+  if (!mpGame()) return;
+  const p = { phase: S.ended ? 'done' : 'play', g: S.g, m: S.months.length, value: Math.round(companyValue().value), ended: S.ended || null };
+  if (S.ended) { const r = evaluate(); p.value = Math.round(r.value); p.grade = r.grade; }
+  MP.sess.report(p, now);
+}
+function rankList(box, rows) {
+  box.innerHTML = '';
+  for (const p of rows) {
+    const r = document.createElement('div'); r.className = 'rank-row' + (p.me ? ' me-r' : '') + (p.gone ? ' gone' : '');
+    const a = document.createElement('span'); a.className = 'rk'; a.textContent = p.rank;
+    const im = document.createElement('img'); im.alt = ''; im.src = faceOf(p.nick);
+    const n = document.createElement('span'); n.className = 'rk-name'; n.textContent = p.nick + (p.me ? ' (나)' : '') + (p.gone ? ' · 나감' : '');
+    const v = document.createElement('span'); v.className = 'num';
+    const val = p.value == null ? '-' : fmtM(p.value);
+    v.textContent = p.ended === 'bankrupt' ? `파산 · ${p.m}월` : p.phase === 'done' ? `${val} · 끝${p.grade ? ' ' + p.grade : ''}` : `${val} · ${dateLabel(p.g)}`;
+    if (p.ended === 'bankrupt') v.classList.add('neg');
+    r.append(a, im, n, v); box.append(r);
+  }
+}
+function renderMpRank() {
+  if (!mpGame() || !MP.view) return;
+  rankList(el('mpRank'), MP.view.rank);
+}
+function renderReportRank() {
+  const wrap = el('rpMpWrap');
+  if (!S || !S.cfg.mp || !MP.sess || !MP.view) { wrap.hidden = true; return; }
+  wrap.hidden = false; el('rpMpLeave').hidden = false;
+  el('rpMpTitle').textContent = `같은 시장 순위 · '${S.cfg.mp.name}' · 시장 ${S.cfg.seed}번`;
+  const rows = MP.view.rank; rankList(el('rpMpRank'), rows);
+  const playing = rows.filter(p => p.phase === 'play' && !p.gone).length;
+  el('rpMpNote').textContent = playing ? `아직 영업 중인 사장님 ${playing}명 · 모두 끝나면 순위가 확정된다. 이 화면에서 기다리면 바로 바뀐다.` : '모두 끝났다. 최종 순위다. 등급(S~D)은 각자 같은 시장의 기준 가게와 비교한 것이다.';
+}
+function mpChanged() {
+  if (!el('roomScreen').hidden && MP.sess && !MP.sess.started) renderRoom();
+  if (mpGame()) { renderMpRank(); gateTick(); }
+  if (!el('report').hidden) renderReportRank();
+}
+// 월말 결산: 다른 사장님이 아직 그 달 말에 닿지 않았으면 기다린다 (최대 GATE_WAIT_MS, 그 뒤엔 혼자 넘어갈 수 있다)
+let gate = null;
+function gateList() { return gate ? waitingFor(MP.view ? MP.view.players : [], gate.month, mpKey()) : []; }
+function gateUI(w) {
+  const ok = el('stOk'), box = el('stWait');
+  if (!w) { box.hidden = true; ok.disabled = false; ok.textContent = '확인하고 다음 달로'; return; }
+  const left = Math.max(0, Math.ceil((GATE_WAIT_MS - (Date.now() - gate.since)) / 1000));
+  box.hidden = false;
+  box.textContent = `다른 사장님이 ${gate.month}월 말에 닿기를 기다리는 중: ${w.map(p => `${p.nick}(${dateLabel(p.g)})`).join(', ')}` + (left ? ` · ${left}초 뒤에는 기다리지 않고 넘어갈 수 있다.` : '');
+  ok.disabled = left > 0; ok.textContent = left ? '기다리는 중…' : '기다리지 않고 다음 달로';
+}
+function gateTick() {
+  if (!gate || !gate.want) return;
+  if (el('settleModal').hidden || !mpGame()) { gate = null; gateUI(null); return; }
+  const w = gateList();
+  if (!w.length) { gate = null; gateUI(null); closeSettle(); return; }
+  gateUI(w);
+}
+function continueSettle() {
+  if (mpGame() && S.settleOpen && !S.ended) {
+    if (!gate || gate.month !== S.settleOpen) gate = { month: S.settleOpen, since: Date.now(), want: false };
+    const w = gateList();
+    if (w.length && Date.now() - gate.since < GATE_WAIT_MS) { gate.want = true; gateUI(w); return; }
+  }
+  gate = null; gateUI(null); closeSettle();
+}
+const soloCfg = () => { const { mp, noSave, ...c } = S.cfg; return c; };
+el('rpMpLeave').addEventListener('click', async () => { el('report').hidden = true; await mpEnd(); showFront('lobbyScreen'); renderLobby(); });
+mpSetup();
 
 // 처음 화면: 저장된 닉네임이 있으면 '다시 왔군요', 없으면 닉네임 입력
 syncProfileUI(); renderEntry(false);
@@ -1291,7 +1486,7 @@ function frame(now) {
   }
   updateVisual(gdt);
   draw();
-  hudT += dt; if (hudT > 0.12) { hudT = 0; updateHUD(); syncBgm(); }
+  hudT += dt; if (hudT > 0.12) { hudT = 0; updateHUD(); syncBgm(); gateTick(); }
   requestAnimationFrame(frame);
 }
 syncSpeed();

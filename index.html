@@ -240,6 +240,19 @@ footer{color:var(--muted);font-size:12px;max-width:1180px;margin:4px auto 0}
 .mode-card.multi .mode-go{color:var(--rival)}
 .mode-go i{font-style:normal}
 .preview-note{font-size:12.5px;color:var(--warn);background:rgba(234,165,60,.08);border:1px dashed rgba(234,165,60,.5);border-radius:10px;padding:8px 12px}
+.preview-note.live{color:var(--good);background:rgba(108,203,155,.08);border-color:rgba(108,203,155,.5);border-style:solid}
+.preview-note.err{color:var(--bad);background:rgba(242,103,95,.08);border-color:rgba(242,103,95,.5)}
+.room-note-row{display:flex;gap:8px 12px;align-items:center;flex-wrap:wrap}
+.room-note-row .preview-note{flex:1 1 260px}
+#rmMsg:empty{display:none}
+#rmMsg.err{color:var(--bad)}
+.rank-row .rk-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rank-row.me-r .rk-name{color:var(--me);font-weight:600}
+.rank-row.gone{opacity:.55}
+.mp-card h3{display:flex;justify-content:space-between;align-items:center;gap:6px}
+.mp-wait{font-size:13px;color:var(--warn);background:rgba(234,165,60,.08);border:1px solid rgba(234,165,60,.45);border-radius:10px;padding:8px 12px}
+.mp-result{display:grid;gap:8px;background:var(--panel-2);border:1px solid rgba(108,203,155,.45);border-radius:12px;padding:12px 14px}
+.mp-result .rank-row{font-size:14px}
 .lobby-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(300px,100%),1fr));gap:12px}
 .lobby-card{min-width:0;background:var(--panel-2);border:1px solid var(--line);border-radius:12px;padding:14px;display:grid;gap:4px;align-content:start}
 .lobby-card h3{margin:0 0 4px;font-size:14px;font-weight:600}
@@ -403,6 +416,11 @@ footer{color:var(--muted);font-size:12px;max-width:1180px;margin:4px auto 0}
     </section>
 
     <aside class="hud">
+      <div class="card mp-card" id="mpCard" hidden>
+        <h3>같은 시장 순위 <span class="pill good">방 <span id="mpCode"></span></span></h3>
+        <div class="rank-list" id="mpRank"></div>
+        <div class="note">기업가치 순 · 하루마다 갱신. 월말 결산은 모두 그 달 말에 닿아야 넘어간다.</div>
+      </div>
       <div class="card" id="cashCard">
         <div class="stat"><span class="lbl">현금</span><span class="pill" id="erosion" title="월말 순자산이 이 선 아래면 파산">파산선 −2,000만</span></div>
         <div class="cash" id="cash">3,000만</div>
@@ -492,7 +510,7 @@ footer{color:var(--muted);font-size:12px;max-width:1180px;margin:4px auto 0}
         <svg viewBox="0 0 32 20" class="mode-ico" aria-hidden="true"><rect x="1" y="7" width="9" height="12" fill="#6e4b33"/><rect x="2" y="8" width="7" height="3" fill="#f0b44c"/><rect x="11.5" y="7" width="9" height="12" fill="#3b3a68"/><rect x="12.5" y="8" width="7" height="3" fill="#a495ff"/><rect x="22" y="7" width="9" height="12" fill="#24504d"/><rect x="23" y="8" width="7" height="3" fill="#4cc9b0"/><rect x="4" y="14" width="3" height="5" fill="#1a1f2b"/><rect x="14.5" y="14" width="3" height="5" fill="#1a1f2b"/><rect x="25" y="14" width="3" height="5" fill="#1a1f2b"/></svg>
         <b>멀티플레이 · 같은 시장 대결</b>
         <small>방 코드로 친구들과 모여 같은 시장에서 동시에 시작한다. 경기·이벤트·경쟁사가 모두 같고, 12개월 뒤 기업가치로 순위를 겨룬다.</small>
-        <span class="mode-go">로비로 → <i class="pill warn">미리보기</i></span>
+        <span class="mode-go">로비로 → <i class="pill warn" id="modeMultiPill">미리보기</i></span>
       </button>
     </div>
     <div class="resume" id="resumeBox" hidden>
@@ -507,7 +525,7 @@ footer{color:var(--muted);font-size:12px;max-width:1180px;margin:4px auto 0}
   <div class="sheet" style="width:min(980px,100%)">
     <div class="sheet-top"><button class="link-btn" type="button" id="lobbyBack">← 모드 선택</button><div class="me-mini" id="lobbyMe"></div></div>
     <div><h2>멀티플레이 · 같은 시장 대결</h2><p class="hero-sub">모두 같은 시장 번호로 동시에 시작해서 각자 자기 거리에서 영업한다. 경기 흐름·이벤트·새 경쟁사 순서가 똑같으니, 차이를 만드는 건 내 결정뿐이다.</p></div>
-    <div class="preview-note">디자인 미리보기 · 실시간 연결은 다음 단계에서 붙인다. 아래 공개 방과 참가자는 예시다.</div>
+    <div class="preview-note" id="lobbyNote">디자인 미리보기 · 아래 공개 방과 참가자는 예시다.</div>
     <div class="lobby-grid">
       <section class="lobby-card">
         <h3>방 만들기</h3>
@@ -522,12 +540,13 @@ footer{color:var(--muted);font-size:12px;max-width:1180px;margin:4px auto 0}
         <input class="text-in num-in" id="rmSeed" inputmode="numeric" maxlength="6" value="1024" hidden aria-label="시장 번호 (숫자만)">
         <label class="check"><input type="checkbox" id="rmPublic" checked> 공개 방 목록에 보이기</label>
         <button class="primary" type="button" id="rmCreate">방 만들기</button>
+        <div class="note" id="rmMsg"></div>
       </section>
       <section class="lobby-card">
         <h3>방 코드로 참가</h3>
         <div class="code-row"><input class="code-in" id="joinCode" maxlength="6" placeholder="ABC123" aria-label="방 코드 6자리" autocomplete="off"><button class="primary" type="button" id="joinGo">참가</button></div>
         <div class="note" id="joinMsg">친구에게 받은 6자리 코드를 넣는다.</div>
-        <div class="list-head"><h3>공개 방</h3><span class="pill">예시</span></div>
+        <div class="list-head"><h3>공개 방</h3><span class="pill" id="roomListPill">예시</span></div>
         <div class="room-list" id="roomList"></div>
       </section>
     </div>
@@ -547,7 +566,7 @@ footer{color:var(--muted);font-size:12px;max-width:1180px;margin:4px auto 0}
       <div><div class="note" id="roomStatus">대기 중</div><h2 id="roomTitle">방 이름</h2></div>
       <div class="room-code-box"><span class="note">방 코드</span><b class="room-code" id="roomCode">ABC123</b><button class="ghost" type="button" id="roomCopy">코드 복사</button></div>
     </div>
-    <div class="preview-note">디자인 미리보기 · 실시간 연결 전이라 다른 참가자는 들어오지 않는다. <label class="check" style="display:inline-flex;margin-left:6px"><input type="checkbox" id="roomDemo"> 참가자 예시 보기</label></div>
+    <div class="room-note-row"><div class="preview-note" id="roomNote">디자인 미리보기 · 다른 참가자는 들어오지 않는다.</div><label class="check" id="roomDemoWrap" style="display:inline-flex"><input type="checkbox" id="roomDemo"> 참가자 예시 보기</label></div>
     <div class="room-grid">
       <section>
         <h4>참가자</h4>
@@ -569,9 +588,9 @@ footer{color:var(--muted);font-size:12px;max-width:1180px;margin:4px auto 0}
           <button class="primary" type="button" id="roomReady">준비 완료</button>
         </div>
         <div class="lobby-card rank-preview">
-          <h3>게임 중 화면 · 실시간 순위 <span class="pill">미리보기</span></h3>
+          <h3>게임 중 화면 · 실시간 순위 <span class="pill" id="rankPreviewPill">미리보기</span></h3>
           <div class="rank-list" id="rankPreview"></div>
-          <div class="note">월말마다 모두의 기업가치가 갱신된다. 결산은 모두 확인해야 다음 달로 넘어간다.</div>
+          <div class="note">하루마다 모두의 기업가치가 갱신된다. 월말 결산은 모두 그 달 말에 닿아야 다음 달로 넘어간다 (오래 기다리면 혼자 넘어갈 수 있다).</div>
         </div>
       </section>
     </div>
@@ -646,6 +665,7 @@ footer{color:var(--muted);font-size:12px;max-width:1180px;margin:4px auto 0}
     <div class="contract-box" id="stContract"></div>
     <div><h4>이번 달에 있었던 일</h4><div class="log" id="stLog" style="max-height:170px"></div></div>
     <div class="ai-box"><button class="ghost" type="button" id="stAiBtn">✨ 조언자에게 AI 조언 듣기</button><div class="ai-text" id="stAi" hidden></div></div>
+    <div class="mp-wait" id="stWait" hidden></div>
     <div class="row-end"><span class="note">Enter 또는 Space로 계속</span><button class="ghost" type="button" id="stLedger">장부 보기</button><button class="primary" type="button" id="stOk">확인하고 다음 달로</button></div>
   </div>
 </div>
@@ -661,6 +681,7 @@ footer{color:var(--muted);font-size:12px;max-width:1180px;margin:4px auto 0}
 <div class="overlay" id="report" hidden>
   <div class="sheet" style="width:min(900px,100%)">
     <div class="result-head"><div class="grade" id="rpGrade">B</div><div style="display:grid;gap:4px;min-width:0"><h2 id="rpTitle">12개월 생존</h2><div class="note" id="rpSub"></div></div></div>
+    <div class="mp-result" id="rpMpWrap" hidden><h4 id="rpMpTitle">같은 시장 순위</h4><div class="rank-list" id="rpMpRank"></div><div class="note" id="rpMpNote"></div></div>
     <div class="edge-box" id="rpEdge"></div>
     <div><h4>한 판의 흐름</h4><svg class="chart" id="rpChart" viewBox="0 0 680 318" role="img" aria-label="월별 순자산과 점유율"></svg></div>
     <div><h4>눈에 띄는 기록</h4><ul class="facts" id="rpFacts"></ul></div>
@@ -668,7 +689,7 @@ footer{color:var(--muted);font-size:12px;max-width:1180px;margin:4px auto 0}
     <div class="brief" id="rpBrief"></div>
     <div class="ai-box"><button class="ghost" type="button" id="rpAiBtn">✨ 조언자에게 AI 총평 듣기</button><div class="ai-text" id="rpAi" hidden></div></div>
     <div id="rpCompareWrap"><h4>지난 판과 비교</h4><div class="compare" id="rpCompare"></div></div>
-    <div class="row-end"><button class="ghost" type="button" id="rpLedger">장부 보기</button><button class="ghost" type="button" id="rpNew">조건 바꿔 새 판</button><button class="ghost" type="button" id="rpRandom">새 랜덤 시장</button><button class="primary" type="button" id="rpRetry">같은 시장에서 다시</button></div>
+    <div class="row-end"><button class="ghost" type="button" id="rpMpLeave" hidden>멀티플레이 로비로</button><button class="ghost" type="button" id="rpLedger">장부 보기</button><button class="ghost" type="button" id="rpNew">조건 바꿔 새 판</button><button class="ghost" type="button" id="rpRandom">새 랜덤 시장</button><button class="primary" type="button" id="rpRetry">같은 시장에서 다시</button></div>
   </div>
 </div>
 <div id="toast" aria-live="polite"></div>
