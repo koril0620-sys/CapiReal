@@ -56,12 +56,14 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--me);outline-off
 
 /* scene */
 .scene-wrap{position:relative;border-radius:10px;overflow:hidden;border:1px solid var(--line);background:#1d2536}
-#scene{display:block;width:100%;height:auto;aspect-ratio:384/176;image-rendering:pixelated;max-width:100%}
+#scene{display:block;width:100%;height:auto;aspect-ratio:384/176;image-rendering:pixelated;max-width:100%;max-height:46vh;object-fit:contain;margin:0 auto}
+@media (min-width:901px){#scene{width:auto;max-width:100%}}
 .banner{position:absolute;left:50%;top:10px;transform:translateX(-50%);background:rgba(18,24,38,.92);border:1px solid var(--me);border-radius:8px;padding:6px 14px;font-size:13px;white-space:nowrap;max-width:94%;overflow:hidden;text-overflow:ellipsis}
 .banner b{font-family:var(--display);font-weight:400;font-size:16px;color:var(--me);margin-right:6px}
 .veil{position:absolute;inset:0;display:grid;place-items:center;background:rgba(10,14,24,.45);font-family:var(--display);font-size:22px;letter-spacing:.04em}
 .veil small{display:block;font-family:var(--body);font-size:12px;color:var(--muted);text-align:center;margin-top:4px}
 
+@media (min-width:901px){.ticker{order:3}.controls{order:2}.scene-wrap{order:1}.stage{display:flex;flex-direction:column}}
 .ticker{display:grid;gap:2px;padding:8px 12px;background:var(--panel);border:1px solid var(--line);border-radius:10px;min-height:76px}
 .ticker div{font-size:13px;display:flex;gap:8px;min-width:0}
 .ticker div span:first-child{color:var(--muted);font-size:12px;flex:none;width:68px}
@@ -180,7 +182,8 @@ kbd{font-family:var(--mono);font-size:11.5px;background:var(--panel-2);border:1p
 .ct-now{font-size:12px;color:var(--fg);background:var(--panel);border-radius:6px;padding:4px 8px}
 footer{color:var(--muted);font-size:12px;max-width:1180px;margin:4px auto 0}
 .mini-hud{display:none}
-@media (max-width:900px){.mini-hud{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;position:sticky;top:0;z-index:30;padding:8px 12px;background:rgba(26,34,50,.96);border:1px solid var(--line);border-radius:10px;font-size:12.5px;color:var(--muted);backdrop-filter:blur(4px)}.mini-hud b{color:var(--fg);font-size:13px}.mini-hud #mhDate{font-family:var(--display);color:var(--fg);font-size:15px}.mini-hud button{margin-left:auto;padding:3px 10px;font-size:12px}.mini-hud .neg{color:var(--bad)}}
+@media (max-width:480px){.brand>span:not(.me-chip){display:none}.monthleft{display:none}.segs .seg-bar{visibility:hidden}.segs{grid-template-columns:auto 0 auto auto;column-gap:14px}}
+@media (max-width:900px){.mini-hud{display:grid;gap:4px;position:sticky;top:0;z-index:30;padding:8px 12px;background:rgba(26,34,50,.96);border:1px solid var(--line);border-radius:10px;font-size:12.5px;color:var(--muted);backdrop-filter:blur(4px)}.mh-row{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}.mini-hud b{color:var(--fg);font-size:13px}.mini-hud #mhDate{font-family:var(--display);color:var(--fg);font-size:15px}.mini-hud button{padding:3px 10px;font-size:12px}.mini-hud .neg{color:var(--bad)}.mh-price b{color:var(--me)}.mh-btns{display:flex;gap:6px}}
 @media (hover:none),(max-width:720px){.kbd-help{display:none}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
 .sound-wrap{position:relative;display:inline-flex}
@@ -302,6 +305,15 @@ footer{color:var(--muted);font-size:12px;max-width:1180px;margin:4px auto 0}
 .inv-grid .btn span{font-size:12.5px}
 .inv-grid .btn small{font-size:11px;line-height:1.35}
 .rv-state{display:grid;gap:2px}
+.street{border-color:rgba(164,149,255,.45)}
+.street .sub-h{margin-top:4px}
+.street .vs{font-size:12.5px}
+/* 폰·좁은 화면: 거리 장면 바로 아래에 '거리 현황'이 오도록 두 열을 풀어 한 줄로 다시 쌓는다 */
+@media (max-width:900px){
+  .stage,.hud{display:contents}
+  .scene-wrap{order:1} #streetCard{order:2} .controls{order:3} .ticker{order:4}
+  #cashCard{order:5} #shareCard{order:6} #monthCard{order:7} #rivalCard{order:8} #contractCard{order:9} #advisorCard{order:10}
+}
 .segs{display:grid;grid-template-columns:auto 1fr auto auto;gap:3px 10px;font-size:12.5px;align-items:center}
 .segs .h{color:var(--muted);font-size:11.5px}
 .segs i{display:inline-block;width:8px;height:8px;border-radius:2px;margin-right:6px;vertical-align:0}
@@ -349,7 +361,11 @@ footer{color:var(--muted);font-size:12px;max-width:1180px;margin:4px auto 0}
       </span>
     </div>
   </header>
-  <div class="mini-hud" id="miniHud" aria-label="요약"><span id="mhDate"></span><span>현금 <b class="num" id="mhCash"></b></span><span>점유율 <b class="num" id="mhShare"></b></span><span title="파산선까지 여유">여유 <b class="num" id="mhMargin"></b></span><button type="button" class="ghost" id="mhPause">정지</button></div>
+  <div class="mini-hud" id="miniHud" aria-label="요약">
+    <div class="mh-row"><span id="mhDate"></span><button type="button" class="ghost" id="mhPause">정지</button></div>
+    <div class="mh-row mh-stats"><span>현금 <b class="num" id="mhCash"></b></span><span>점유율 <b class="num" id="mhShare"></b></span><span title="파산선까지 여유">여유 <b class="num" id="mhMargin"></b></span></div>
+    <div class="mh-row mh-price"><span>판매가 <b class="num" id="mhPrice"></b></span><span class="mh-btns"><button type="button" class="btn sm" data-dp="-100">−100</button><button type="button" class="btn sm" data-dp="100">+100</button></span></div>
+  </div>
 
   <main class="grid">
     <section class="stage">
@@ -387,47 +403,48 @@ footer{color:var(--muted);font-size:12px;max-width:1180px;margin:4px auto 0}
     </section>
 
     <aside class="hud">
-      <div class="card">
+      <div class="card" id="cashCard">
         <div class="stat"><span class="lbl">현금</span><span class="pill" id="erosion" title="월말 순자산이 이 선 아래면 파산">파산선 −2,000만</span></div>
         <div class="cash" id="cash">3,000만</div>
         <div class="stat"><span class="lbl">순자산 (현금 − 부채)</span><span class="val" id="capital">3,000만</span></div>
         <div class="stat"><span class="lbl">부채 (대출 + 긴급)</span><span class="val" id="debt">0만</span></div>
         <div class="stat"><span class="lbl">신용등급</span><span class="val" id="credit">B</span></div>
       </div>
-      <div class="card" id="contractCard">
-        <h3>경영 계약</h3>
-        <div id="contractBox"></div>
+      <div class="card street" id="streetCard">
+        <h3>거리 현황 · 오늘 <span class="note" id="fairNote"></span></h3>
+        <div class="vs" id="vsTable"></div>
+        <div class="note rv-state" id="rvState">경쟁사: 관망 중</div>
+        <h3 class="sub-h">손님 유형별 · 이번 달</h3>
+        <div class="segs" id="segTable"></div>
       </div>
-      <div class="card">
-        <h3>이번 달 · 진행 중</h3>
-        <div class="stat"><span class="lbl">매출</span><span class="val" id="mRev">0만</span></div>
-        <div class="stat"><span class="lbl">매출총이익</span><span class="val" id="mGross">0만</span></div>
-        <div class="stat"><span class="lbl">월말 고정비·이자</span><span class="val" id="mFixed">900만</span></div>
-        <div class="stat"><span class="lbl">예상 영업이익</span><span class="val" id="mOp">0만</span></div>
-      </div>
-      <div class="card">
+      <div class="card" id="shareCard">
         <div class="stat"><span class="lbl">오늘 점유율</span><span class="val" id="shareNow" style="font-size:18px;color:var(--me)">50%</span></div>
         <svg class="spark" id="spark" viewBox="0 0 280 46" preserveAspectRatio="none" aria-label="일별 점유율 추이"></svg>
         <div class="stat"><span class="lbl">파산까지 여유</span><span class="val" id="health">5,000만</span></div>
         <div class="meter"><i id="healthBar" style="width:60%"></i></div>
         <div class="note" id="healthNote">월말 순자산이 −2,000만 아래면 파산</div>
       </div>
-      <div class="card">
-        <h3>손님 · 이번 달</h3>
+      <div class="card" id="monthCard">
+        <h3>이번 달 · 진행 중</h3>
+        <div class="stat"><span class="lbl">매출</span><span class="val" id="mRev">0만</span></div>
+        <div class="stat"><span class="lbl">매출총이익</span><span class="val" id="mGross">0만</span></div>
+        <div class="stat"><span class="lbl">월말 고정비·이자</span><span class="val" id="mFixed">900만</span></div>
+        <div class="stat"><span class="lbl">예상 영업이익</span><span class="val" id="mOp">0만</span></div>
         <div class="note" id="custFlow" style="color:var(--fg)">아직 손님이 없다.</div>
-        <div class="segs" id="segTable"></div>
         <div class="note">옷 색 = 손님 유형 · 봉투를 든 손님은 산 손님, 빈손으로 나오면 구경만 한 손님</div>
       </div>
-      <div class="card">
+      <div class="card" id="rivalCard">
         <div class="rv-ceo">
           <img id="rvImg" alt="" width="40" height="40">
           <div><b id="rvName">뉴웨이브 대표</b><div class="rv-quote" id="rvQuote"></div></div>
         </div>
-        <div class="vs" id="vsTable"></div>
-        <div class="note rv-state" id="rvState">경쟁사: 관망 중</div>
         <div class="pend" id="pending"></div>
       </div>
-      <div class="card advisor">
+      <div class="card" id="contractCard">
+        <h3>경영 계약</h3>
+        <div id="contractBox"></div>
+      </div>
+      <div class="card advisor" id="advisorCard">
         <h3>조언자</h3>
         <div class="who" id="advName">Analyst</div>
         <div id="advInfo" class="note" style="color:var(--fg)"></div>
