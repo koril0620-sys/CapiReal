@@ -218,6 +218,8 @@ footer{color:var(--muted);font-size:12px;max-width:1180px;margin:4px auto 0}
 .me-chip[hidden]{display:none!important}
 .me-chip img{image-rendering:pixelated;border-radius:4px}
 .me-chip b{color:var(--fg);font-weight:600;font-family:var(--body);font-size:12px}
+.resume{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px;background:var(--me-soft);border:1px solid rgba(240,180,76,.4);border-radius:14px;padding:14px 16px}
+.resume b{display:block}.resume small{color:var(--muted)}.resume-actions{display:flex;gap:8px}
 .mode-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:12px}
 .mode-card{display:grid;gap:8px;align-content:start;text-align:left;background:var(--panel-2);border:1px solid var(--line);border-radius:14px;padding:18px;min-height:220px;transition:border-color .15s,transform .15s}
 .mode-card:hover{border-color:var(--me);transform:translateY(-2px)}
@@ -464,6 +466,10 @@ footer{color:var(--muted);font-size:12px;max-width:1180px;margin:4px auto 0}
         <small>방 코드로 친구들과 모여 같은 시장에서 동시에 시작한다. 경기·이벤트·경쟁사가 모두 같고, 12개월 뒤 기업가치로 순위를 겨룬다.</small>
         <span class="mode-go">로비로 → <i class="pill warn">미리보기</i></span>
       </button>
+    </div>
+    <div class="resume" id="resumeBox" hidden>
+      <div><b>하던 판이 있다</b><small id="resumeInfo"></small></div>
+      <div class="resume-actions"><button class="primary" type="button" id="resumeGo">이어하기</button><button class="ghost" type="button" id="resumeDrop">버리기</button></div>
     </div>
   </div>
 </div>
@@ -1249,12 +1255,14 @@ function endDay() {
   if (S.g % DPM === 0) { endMonth(); if (S.ended) return; }
   if (S.g % D().rivalEvery === 0) rivalDecide();
   for (const it of S.sched) if (!it.done && it.g === S.g) { it.done = true; runScheduled(it); }
+  hooks.day?.();
 }
 
 function startAttack(rv, mult, days, label, quiet) {
   if (!quiet) rivalSay(mult <= 0.7 ? 'attack30' : 'attack15', rv);
   rv.mult = mult; rv.attackLeft = days; rv.cooldown = days + 10; rv.label = label;
   S.attacks.push({ start: S.g, end: S.g + days, label, who: rv.name });
+  hooks.sfx?.('attack');
   news(`${iga(rv.name)} '${label}' 공세를 시작했다.`, 'attack');
   hooks.slow(); hooks.tip('attack');
 }
@@ -1321,7 +1329,7 @@ function openEntrant(slot) {
   S.rivals[slot] = rv;
   S.entries.push({ g: S.g, name: rv.name, tier: S.tier });
   news(`새 경쟁사 '${rv.name}'(대표 ${rv.ceo.name}, ${rv.ceo.tag})${josa(rv.ceo.tag, '이', '가')} 개업했다. 경쟁 단계 ${S.tier}.`, 'attack');
-  hooks.toast?.(`🏪 새 경쟁사 ${rv.name} 개업 · 경쟁 단계 ${S.tier}`);
+  hooks.toast?.(`🏪 새 경쟁사 ${rv.name} 개업 · 경쟁 단계 ${S.tier}`); hooks.sfx?.('open');
   rivalSay('start', rv);
   hooks.slow('새 경쟁사 개업: 1배속으로 감속했다.');
 }
@@ -1329,7 +1337,7 @@ function bankruptRival(rv) {
   rv.state = 'closed'; rv.attackLeft = 0; rv.mult = 1; rv.closedAt = S.g;
   S.pending = S.pending.filter(p => p.who !== rv.id);
   news(`${iga(rv.name)} 자금난을 버티지 못하고 문을 닫았다.`, 'good');
-  hooks.toast?.(`🔒 ${rv.name} 폐업 — 곧 그 자리에 새 가게가 들어온다`);
+  hooks.toast?.(`🔒 ${rv.name} 폐업 — 곧 그 자리에 새 가게가 들어온다`); hooks.sfx?.('close');
   rivalSay('bankrupt', rv);
   const slot = S.rivals.indexOf(rv);
   if (S.g + 2 < MONTHS * DPM - 3) S.sched.push({ g: S.g + 2, kind: 'construct', slot });
@@ -1348,13 +1356,13 @@ function runScheduled(it) {
   } else if (it.kind === 'pevent') {
     if (S.event) { it.done = false; it.g = S.g + 1; return; }   // 이미 다른 결정이 떠 있으면 하루 미룬다
     S.event = { key: it.key, g: S.g, ticksLeft: D().pauseDecide ? null : TICKS };
-    hooks.event();
+    hooks.sfx?.('event'); hooks.event();
   } else if (it.kind === 'shock') {
     const sh = SHOCKS[it.key];
     addEffect({ key: it.key, label: sh.label, demand: sh.demand, cost: sh.cost, rate: sh.rate, mix: sh.mix, days: sh.days });
     if (sh.phase != null) { const next = S.months.length + 1; if (S.forced[next] == null) S.forced[next] = sh.phase; }
     news(`[경제 뉴스] ${sh.title}. ${sh.body}`, 'phase');
-    hooks.toast?.(`📰 ${sh.title} — ${sh.label.split(' · ')[1] || ''}`);
+    hooks.toast?.(`📰 ${sh.title} — ${sh.label.split(' · ')[1] || ''}`); hooks.sfx?.('shock');
   } else if (it.kind === 'review') {
     const best = openRivals().reduce((b, r) => (!b || r.Q > b.Q ? r : b), null);
     const meWin = !best || me.Q >= best.Q;
@@ -1533,6 +1541,44 @@ function evaluate() {
   return { clear, capital, value, gain, grade: clear ? grades[gi] : 'F', contractOk, shareAvg: avg(months.map(r => r.share)) };
 }
 
+/* ---------- 진행 중인 판 저장·복원 ----------
+   S는 순수 데이터다. 같은 객체를 가리키는 참조(S.main, 공사 중 가게의 arch, entrantPool)와
+   코드에 있는 대사·초상화는 저장하지 않고 id·key로 다시 잇는다. */
+const SAVE_KEY = 'capi.save', SAVE_VER = 1;
+function snapshot() {
+  return JSON.stringify({ v: SAVE_VER, at: Date.now(), S, mainId: S.main.id, pool: S.entrantPool.map(a => a.key) }, function (k, v) {
+    if ((k === 'ceo' || k === 'arch') && v && typeof v === 'object') return undefined;   // 월 기록의 ceo(이름 문자열)는 남긴다
+    if (this === S && (k === 'entrantPool' || k === 'main')) return undefined;
+    return v;
+  });
+}
+function restore(json) {
+  const o = JSON.parse(json);
+  if (!o || o.v !== SAVE_VER || !o.S || !DIFF[o.S.cfg?.diff]) throw new Error('bad save');
+  const s = o.S, arch = key => ENTRANTS.find(a => a.key === key);
+  const ceoOf = r => {
+    if (r.key === 'newwave') return RIVAL_CEO[s.cfg.diff] || RIVAL_CEO.basic;
+    const a = arch(r.key); return a ? { name: a.ceo, tag: a.tag, img: ENTRANT_IMG[a.key], lines: a.lines } : RIVAL_CEO.basic;
+  };
+  for (const r of [...s.rivals, ...s.gone]) {
+    if (!r) continue;
+    r.ceo = ceoOf(r);
+    if (r.state === 'coming') r.arch = arch(r.key);
+  }
+  s.entrantPool = (o.pool || []).map(arch).filter(Boolean);
+  if (s.entrantPool.length !== ENTRANTS.length) s.entrantPool = [...ENTRANTS];
+  s.main = [...s.rivals, ...s.gone].find(r => r && r.id === o.mainId);
+  if (!s.main) throw new Error('bad save');
+  if (s.say) s.say.t = 0;   // 말풍선은 다시 띄우지 않는다
+  return s;
+}
+const saveInfo = () => { try { const o = JSON.parse(localStorage.getItem(SAVE_KEY) || 'null'); return o && o.v === SAVE_VER && o.S && !o.S.ended ? { at: o.at, g: o.S.g, cfg: o.S.cfg } : null; } catch (e) { return null; } };
+function clearSave() { try { localStorage.removeItem(SAVE_KEY); } catch (e) { /* 저장소를 못 쓰면 무시 */ } }
+function autosave() {
+  if (!S || S.ended || S.cfg.noSave) return;
+  try { localStorage.setItem(SAVE_KEY, snapshot()); } catch (e) { /* 용량 초과·사생활 보호 모드: 저장만 건너뛴다 */ }
+}
+
 /* ---------- 시뮬레이션 훅 (검증용) ---------- */
 window.__capiSim = (cfg, strategy) => {
   const saved = hooks; hooks = { news() {}, slow() {}, banner() {}, event() {}, end() {}, tip() {}, spawn() {} };
@@ -1603,7 +1649,7 @@ function updateVisual(gdt) {
       if (c.x < -10 || c.x > W + 10) c.dead = true;
     } else if (c.state === 'enter') {
       c.y -= 22 * gdt; c.ph += gdt * 10;
-      if (c.y < 126) { c.state = 'inside'; c.wait = 0.35 + Math.random() * 0.5; if (c.buy) VIS.pops.push({ x: c.x, y: 112, life: 0.7, me: c.target === 'me', color: storeColor(c.target) }); }
+      if (c.y < 126) { c.state = 'inside'; c.wait = 0.35 + Math.random() * 0.5; if (c.buy) { VIS.pops.push({ x: c.x, y: 112, life: 0.7, me: c.target === 'me', color: storeColor(c.target) }); if (c.target === 'me') hooks.sfx?.('coin'); } }
     } else if (c.state === 'inside') {
       c.wait -= gdt;
       if (c.wait <= 0) { c.state = 'exit'; if (!c.buy) VIS.pops.push({ x: c.x, y: 114, life: 0.6, text: '…', color: '#b8bfcc' }); }
@@ -1894,7 +1940,10 @@ hooks.event = () => {
   modal.hidden = false;
   if (!timed) pauses.add('event');
 };
-hooks.end = () => { pauses.add('end'); closeSettle(); showReport(); };
+hooks.end = () => { hooks.sfx(S.ended === 'clear' ? 'clear' : 'bankrupt'); clearSave(); pauses.add('end'); closeSettle(); showReport(); };
+hooks.day = autosave;
+window.addEventListener('pagehide', autosave);
+document.addEventListener('visibilitychange', () => { if (document.hidden) autosave(); });
 
 const el = id => document.getElementById(id);
 let hudT = 0;
@@ -2386,7 +2435,7 @@ el('rpLedger').addEventListener('click', () => { renderLedger(); el('autoPauseWr
 /* ---------- 입장(닉네임 게스트) · 모드 선택 · 멀티플레이 로비/대기실(디자인 미리보기) ---------- */
 const FRONT = ['entryScreen', 'modeScreen', 'lobbyScreen', 'roomScreen'];
 const frontOpen = () => FRONT.some(id => !el(id).hidden);
-function showFront(id) { FRONT.concat(['startScreen']).forEach(x => { el(x).hidden = x !== id; }); }
+function showFront(id) { FRONT.concat(['startScreen']).forEach(x => { el(x).hidden = x !== id; }); if (id === 'modeScreen') renderResume(); }
 const FACE_BG = ['#f0b44c', '#a495ff', '#4cc9b0', '#f08cc0', '#b8e04a', '#ff7a5c', '#6fb3ff', '#e0c070'];
 const FACE_HAIR = ['#2b2f3a', '#3a2a1c', '#141414', '#d9a441', '#6b3b2a', '#1c1420'];
 function faceOf(nick) {
@@ -2437,6 +2486,24 @@ el('entryGo').addEventListener('click', () => {
 });
 el('modeNick').addEventListener('click', () => { showFront('entryScreen'); renderEntry(true); });
 el('modeSolo').addEventListener('click', () => { showFront('startScreen'); renderRivalPreview(); });
+function renderResume() {
+  const info = saveInfo(); el('resumeBox').hidden = !info; if (!info) return;
+  const ago = Math.max(0, Math.round((Date.now() - info.at) / 60000));
+  el('resumeInfo').textContent = `${dateLabel(info.g)} · ${DIFF[info.cfg.diff].name} · 시장 ${info.cfg.seed}번 · ${ago < 1 ? '방금' : ago < 60 ? ago + '분 전' : Math.round(ago / 60) + '시간 전'} 저장. 새로 시작하면 이 기록은 지워진다.`;
+}
+function resumeGame() {
+  let s;
+  try { s = restore(localStorage.getItem(SAVE_KEY)); } catch (e) { clearSave(); renderResume(); return toast('저장된 판을 읽지 못해 지웠다.'); }
+  S = s;
+  VIS.cust = []; VIS.queue = []; VIS.pops = []; acc = 0;
+  pauses.clear(); pauses.add('user'); speed = 1; syncSpeed();
+  showFront(null);
+  ['report', 'ledger', 'eventModal', 'settleModal', 'guide'].forEach(id => el(id).hidden = true);
+  hooks.news(); hooks.event(); updateHUD();
+  toast(`${dateLabel(S.g)}부터 이어간다. 준비되면 Space로 시간을 흐르게 하자.`);
+}
+el('resumeGo').addEventListener('click', resumeGame);
+el('resumeDrop').addEventListener('click', () => { clearSave(); renderResume(); });
 el('modeMulti').addEventListener('click', () => { showFront('lobbyScreen'); renderLobby(); });
 el('startBack').addEventListener('click', () => showFront('modeScreen'));
 el('lobbyBack').addEventListener('click', () => showFront('modeScreen'));
@@ -2566,18 +2633,18 @@ syncProfileUI(); renderEntry(false);
 /* ---------- 브금·효과음 (Capi-Rogue-final 방식: 경기 국면별 BGM + 클릭/다음 효과음) ---------- */
 const AUDIO_FILES = {
   bgm: {
-    menu: 'audio/bgm_main.wav',
-    boom: 'audio/bgm_boom.wav',
-    growth: 'audio/bgm_growth.wav',
-    stable: 'audio/bgm_stable.wav',
-    contraction: 'audio/bgm_contraction.wav',
-    recession: 'audio/bgm_recession.wav',
-    tension: 'audio/bgm_tension.wav',
-    decision: 'audio/bgm_decision.wav',
+    menu: 'audio/bgm_main.mp3',
+    boom: 'audio/bgm_boom.mp3',
+    growth: 'audio/bgm_growth.mp3',
+    stable: 'audio/bgm_stable.mp3',
+    contraction: 'audio/bgm_contraction.mp3',
+    recession: 'audio/bgm_recession.mp3',
+    tension: 'audio/bgm_tension.mp3',
+    decision: 'audio/bgm_decision.mp3',
   },
   sfx: {
-    click: 'audio/sfx_click.wav',
-    next: 'audio/sfx_next.wav',
+    click: 'audio/sfx_click.mp3',
+    next: 'audio/sfx_next.mp3',
   },
 };
 const PHASE_BGM = ['boom', 'growth', 'stable', 'contraction', 'recession'];
@@ -2600,6 +2667,40 @@ function playSFX(key) {
   const src = AUDIO_FILES.sfx[key]; if (!src) return;
   const a = new Audio(src); a.volume = Math.min(1, SND.master * 0.9); a.play().catch(() => {});
 }
+// 합성 효과음: 파일 없이 Web Audio로 만든다 (구매·공세·새 가게·폐업·충격·이벤트·클리어·파산)
+// 음표: [주파수, 시작(초), 길이(초), 파형, 음량, 끝 주파수(선택)]
+const SYNTH = {
+  coin:     { gap: 0.12, notes: [[1319, 0, 0.06, 'square', 0.035], [1976, 0.05, 0.09, 'square', 0.03]] },
+  attack:   { notes: [[523, 0, 0.16, 'sawtooth', 0.07, 392], [523, 0.2, 0.16, 'sawtooth', 0.07, 392], [523, 0.4, 0.22, 'sawtooth', 0.07, 349]] },
+  open:     { notes: [[784, 0, 0.18, 'triangle', 0.12], [659, 0.18, 0.28, 'triangle', 0.12]] },
+  close:    { notes: [[392, 0, 0.14, 'triangle', 0.1], [523, 0.13, 0.14, 'triangle', 0.1], [784, 0.26, 0.24, 'triangle', 0.1]] },
+  shock:    { notes: [[110, 0, 0.35, 'sine', 0.22, 70], [330, 0.05, 0.2, 'triangle', 0.08], [247, 0.25, 0.3, 'triangle', 0.08]] },
+  event:    { notes: [[660, 0, 0.1, 'triangle', 0.1], [880, 0.11, 0.16, 'triangle', 0.1]] },
+  clear:    { notes: [[523, 0, 0.14, 'square', 0.06], [659, 0.14, 0.14, 'square', 0.06], [784, 0.28, 0.14, 'square', 0.06], [1047, 0.42, 0.45, 'square', 0.06]] },
+  bankrupt: { notes: [[392, 0, 0.25, 'sawtooth', 0.06], [349, 0.25, 0.25, 'sawtooth', 0.06], [311, 0.5, 0.25, 'sawtooth', 0.06], [262, 0.75, 0.7, 'sawtooth', 0.06, 196]] },
+};
+let actx = null; const synthLast = {};
+function playSynth(key) {
+  const def = SYNTH[key];
+  if (!def || !SND.sfxOn || !unlocked) return;
+  try {
+    if (!actx) { const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return; actx = new AC(); }
+    if (actx.state === 'suspended') actx.resume();
+    const now = actx.currentTime;
+    if (def.gap && now - (synthLast[key] ?? -9) < def.gap) return;   // 손님이 몰려도 동전 소리는 겹치지 않게
+    synthLast[key] = now;
+    for (const [f, t, d, type, v, f2] of def.notes) {
+      const o = actx.createOscillator(), g = actx.createGain(), t0 = now + t;
+      o.type = type; o.frequency.setValueAtTime(f, t0);
+      if (f2) o.frequency.exponentialRampToValueAtTime(f2, t0 + d);
+      g.gain.setValueAtTime(0.0001, t0);
+      g.gain.exponentialRampToValueAtTime(Math.max(0.0002, v * SND.master * 2), t0 + 0.01);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + d);
+      o.connect(g).connect(actx.destination); o.start(t0); o.stop(t0 + d + 0.02);
+    }
+  } catch (e) { /* 소리를 못 내도 게임은 계속 */ }
+}
+hooks.sfx = playSynth;
 // 지금 화면 상황에 맞는 BGM: 시작·결과 화면 / 결산 / 이벤트·경쟁사 공세 / 경기 국면
 function desiredBgm() {
   if (!S || !el('startScreen').hidden || !el('report').hidden || frontOpen()) return 'menu';
