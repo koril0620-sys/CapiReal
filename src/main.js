@@ -1,6 +1,6 @@
 // 화면·입력·소리 (게임 규칙과 계산은 engine.js)
 import {
-  ADVISORS, ALLOC_B, ALLOC_Q, BANKRUPT_LINE, BASE, BASKET, CEO, CONTRACTS, CONV, CONV_BASE, CREDIT, D, DIFF, DPM, EMERG_LIMIT, EMERG_RATE, ENTRANTS, ENTRANT_IMG, ESC, FIXED, INV, MAIN_COLORS, MAX_RIVALS, MONTHS, PEVENTS, PHASES, RANDOM_EVENT_KEYS, REF, RIVAL_CEO, S, SAVE_KEY, SAVE_VER, SEC_DAY, SEGS, SEG_MIX, SHOCKS, TICKS, TRAFFIC, TRANS, UPC, addEffect, attract, avg, bankruptLine, bankruptRival, blankMon, borrow, canPay, clamp, constructEntrant, contractAlive, contractMilestones, contractSegMod, creditLimit, dateLabel, dateOf, decideOne, effMul, effSum, endDay, endGame, endMonth, engineTick, evaluate, fixedCost, fmtM, fmtS, fmtWon, hasC, hooks, iga, inRecession, invCost, invDelay, invest, isPaused, josa, leadRival, locked, man, marketSize, mkEntrant, mkRival, newGame, news, openCount, openEntrant, openRivals, pauses, pct, pickPhase, priceOf, projectedMonth, rand, rand2, rand3, rand4, rand5, relShare, repay, resolveEvent, restore, rivalById, rivalDecide, rivalPrice, rivalSay, runScheduled, scheduleExtraEvents, segMix, segProbs, setPrice, setS, shownPrice, simulate, snapshot, startAttack, unitCost, worsenCredit,
+  ADVISORS, BAL, ALLOC_B, ALLOC_Q, BANKRUPT_LINE, BASE, BASKET, CEO, CONTRACTS, CONV, CONV_BASE, CREDIT, D, DIFF, DPM, EMERG_LIMIT, EMERG_RATE, ENTRANTS, ENTRANT_IMG, ESC, FIXED, INV, MAIN_COLORS, MAX_RIVALS, MONTHS, PEVENTS, PHASES, RANDOM_EVENT_KEYS, REF, RIVAL_CEO, S, SAVE_KEY, SAVE_VER, SEC_DAY, SEGS, SEG_MIX, SHOCKS, TICKS, TRAFFIC, TRANS, UPC, addEffect, attract, avg, bankruptLine, bankruptRival, blankMon, borrow, canPay, clamp, constructEntrant, contractAlive, contractMilestones, contractSegMod, creditLimit, dateLabel, dateOf, decideOne, effMul, effSum, endDay, endGame, endMonth, engineTick, evaluate, fixedCost, fmtM, fmtS, fmtWon, hasC, hooks, iga, inRecession, invCost, invDelay, invest, isPaused, josa, leadRival, locked, man, marketSize, mkEntrant, mkRival, newGame, news, openCount, openEntrant, openRivals, pauses, pct, pickPhase, priceOf, projectedMonth, rand, rand2, rand3, rand4, rand5, relShare, repay, resolveEvent, restore, rivalById, rivalDecide, rivalPrice, rivalSay, runScheduled, scheduleExtraEvents, segMix, segProbs, setPrice, setS, shownPrice, simulate, snapshot, startAttack, unitCost, worsenCredit,
 } from './engine.js';
 
 const $ = s => document.querySelector(s);
@@ -311,15 +311,15 @@ function toast(msg, cls) {
   while (box.children.length > 3) box.firstChild.remove();
 }
 const TIPS = {
-  attack: '경쟁사 공세가 시작되면 자동으로 1배속이 된다.',
+  attack: '경쟁사 공세가 시작되면 자동으로 1배속이 된다. 상단 설정에서 끌 수 있다.',
   phase: '경기 국면은 월말에 바뀐다. 국면마다 수요와 손님의 가격 민감도가 다르다.',
   loan: '대출 이자는 월말에 낸다. 신용등급이 대출 한도를 정한다.',
   emerg: '긴급 운전자금은 월 2.5%다. 이자가 쌓이면 순자산이 파산선(−2,000만)에 빨리 가까워진다.',
 };
 function store(key, val) { try { if (val === undefined) return JSON.parse(localStorage.getItem(key) || 'null'); localStorage.setItem(key, JSON.stringify(val)); } catch (e) { return null; } }
-hooks.toast = msg => toast(msg);
-hooks.tip = key => { const seen = store('capi.tips') || {}; if (seen[key]) return; seen[key] = 1; store('capi.tips', seen); toast(TIPS[key], 'tip'); };
-hooks.slow = (msg) => { if (speed > 1) { speed = 1; syncSpeed(); toast(msg || '경쟁사 공세: 1배속으로 감속했다.'); } };
+hooks.toast = msg => { if (!S || !S.ended) toast(msg); };
+hooks.tip = key => { if (S && S.ended) return; const seen = store('capi.tips') || {}; if (seen[key]) return; seen[key] = 1; store('capi.tips', seen); toast(TIPS[key], 'tip'); };
+hooks.slow = (msg) => { if (SND.autoSlow === false) return; if (speed > 1) { speed = 1; syncSpeed(); toast(msg || '경쟁사 공세: 1배속으로 감속했다.'); } };
 function kv(box, pairs) {
   box.innerHTML = '';
   for (const [k, v, cls] of pairs) { const a = document.createElement('span'); a.textContent = k; const b = document.createElement('span'); b.textContent = v; if (cls) b.className = cls; box.append(a, b); }
@@ -354,6 +354,7 @@ hooks.banner = row => {
   const from = (row.m - 1) * DPM, to = row.m * DPM;
   for (const it of S.log.filter(x => x.g >= from && x.g <= to).reverse()) { const d = document.createElement('div'); d.className = 'k-' + it.kind; const a = document.createElement('span'); a.textContent = dateLabel(Math.min(it.g, to - 1)); const b = document.createElement('span'); b.textContent = it.text; d.append(a, b); log.append(d); }
   if (!log.children.length) log.textContent = '특별한 일이 없었다.';
+  S.settleOpen = row.m;   // 결산 창이 열린 채 새로고침해도 이어하기에서 다시 띄운다
   lastSettleRow = row; resetAi('stAiBtn', 'stAi', '✨ 조언자에게 AI 조언 듣기');
   pauses.add('settle');
   el('settleModal').hidden = false;
@@ -368,7 +369,8 @@ function renderSegs(box, mix, share, prevShare) {
   }
   if (box.dataset.h !== h) { box.innerHTML = h; box.dataset.h = h; }
 }
-function closeSettle() { el('settleModal').hidden = true; pauses.delete('settle'); }
+function closeSettle() { el('settleModal').hidden = true; pauses.delete('settle'); if (S && S.settleOpen) { S.settleOpen = null; autosave(); } }
+let shownEventKey = null;
 hooks.event = () => {
   const modal = $('#eventModal');
   if (!S.event) { modal.hidden = true; pauses.delete('event'); return; }
@@ -385,10 +387,11 @@ hooks.event = () => {
     b.addEventListener('click', () => { if (locked()) return toast('정지 중에는 고를 수 없다. 시간을 다시 흐르게 하자.'); resolveEvent(i, false); });
     box.append(b);
   });
+  if (shownEventKey !== S.event.key + S.event.g) { shownEventKey = S.event.key + S.event.g; resetAi('evAiBtn', 'evAi', '✨ 조언자에게 선택지 비교 듣기'); }
   modal.hidden = false;
   if (!timed) pauses.add('event');
 };
-hooks.end = () => { hooks.sfx(S.ended === 'clear' ? 'clear' : 'bankrupt'); clearSave(); pauses.add('end'); closeSettle(); showReport(); };
+hooks.end = () => { hooks.sfx(S.ended === 'clear' ? 'clear' : 'bankrupt'); clearSave(); pauses.add('end'); closeSettle(); $('#toast').innerHTML = ''; showReport(); };
 hooks.day = autosave;
 window.addEventListener('pagehide', autosave);
 document.addEventListener('visibilitychange', () => { if (document.hidden) autosave(); });
@@ -411,6 +414,8 @@ function updateHUD() {
   el('debt').textContent = fmtM(me.debt + me.emerg) + (me.emerg > 0 ? ` (긴급 ${fmtM(me.emerg)})` : '');
   el('credit').textContent = `${CREDIT[me.credit].g} · 한도 ${fmtM(creditLimit())}`;
   const line = bankruptLine(), marginNow = capital - line;
+  el('mhDate').textContent = el('dateLabel').textContent; el('mhCash').textContent = fmtM(me.cash); el('mhShare').textContent = pct(S.lastShare ?? 0.5);
+  el('mhMargin').textContent = fmtM(marginNow); el('mhMargin').className = 'num' + (marginNow < 10000000 ? ' neg' : ''); el('mhPause').textContent = pauses.has('user') ? '재개' : '정지';
   const er = el('erosion'); er.textContent = `파산선 ${fmtM(line)}`; er.className = 'pill' + (marginNow < 10000000 ? ' bad' : marginNow < 25000000 ? ' warn' : '');
   const pm = projectedMonth();
   el('mRev').textContent = fmtM(pm.rev); el('mGross').textContent = fmtM(pm.gross);
@@ -460,6 +465,7 @@ function updateHUD() {
   for (const e of S.effects) { const r = document.createElement('div'); r.className = 'row'; const a = document.createElement('span'); a.textContent = e.label; a.style.color = (e.demand ?? 1) < 1 || (e.cost ?? 1) > 1 || (e.rate ?? 0) > 0 ? 'var(--bad)' : 'var(--good)'; const b = document.createElement('span'); b.className = 'num'; b.textContent = `${e.until - S.g}일 남음`; r.append(a, b); pend.append(r); }
   if (me.costMod < 1) { const r = document.createElement('div'); r.className = 'row'; r.innerHTML = `<span style="color:var(--good)">원가 절감 · 개당 원가 −${Math.round((1 - me.costMod) * 100)}%</span><span class="num">영구</span>`; pend.append(r); }
   if (me.storeMod > 1) { const r = document.createElement('div'); r.className = 'row'; r.innerHTML = `<span style="color:var(--good)">리모델링 ${me.remodels}회 · 가게 매력 +${Math.round((me.storeMod - 1) * 100)}%</span><span class="num">영구</span>`; pend.append(r); }
+  if (me.storeMod < 1) { const r = document.createElement('div'); r.className = 'row'; r.innerHTML = `<span style="color:var(--bad)">매장 축소 · 가게 매력 −${Math.round((1 - me.storeMod) * 100)}%</span><span class="num">영구</span>`; pend.append(r); }
   if (me.memberUntil > S.g) { const r = document.createElement('div'); r.className = 'row'; r.innerHTML = `<span style="color:var(--good)">단골 멤버십 · 브랜드 유지</span><span class="num">${me.memberUntil - S.g}일 남음</span>`; pend.append(r); }
   if (me.supplier !== 1) { const r = document.createElement('div'); r.className = 'row'; r.innerHTML = `<span>원가 ${me.supplier > 1 ? '+8%' : '−5%'}</span><span class="num">${me.supplierUntil - S.g}일 남음</span>`; pend.append(r); }
   // spark
@@ -592,9 +598,11 @@ el('btnLoan').addEventListener('click', () => {
 el('btnRepay').addEventListener('click', () => act(repay));
 function togglePause() { if (!S || S.ended) return; if (pauses.has('user') || pauses.has('hidden')) { pauses.delete('user'); pauses.delete('hidden'); } else pauses.add('user'); updateHUD(); }
 el('btnPause').addEventListener('click', togglePause);
+el('mhPause').addEventListener('click', togglePause);
 function syncSpeed() {
   const allowed = S ? D().speeds : [1, 2, 4];
   if (!allowed.includes(speed)) speed = 1;
+  if (S && !S.ended) S.uiSpeed = speed;
   document.querySelectorAll('[data-speed]').forEach(b => { const v = +b.dataset.speed; b.disabled = !allowed.includes(v); b.setAttribute('aria-pressed', String(v === speed)); });
 }
 document.querySelectorAll('[data-speed]').forEach(b => b.addEventListener('click', () => { speed = +b.dataset.speed; syncSpeed(); }));
@@ -642,8 +650,21 @@ function renderLedger() {
   for (const it of [...S.log].reverse()) { const d = document.createElement('div'); d.className = 'k-' + it.kind; const a = document.createElement('span'); a.textContent = dateLabel(it.g); const b = document.createElement('span'); b.textContent = it.text; d.append(a, b); log.append(d); }
 }
 
-/* ---------- AI 조언 (서버 /api/advisor → OpenAI) ---------- */
+/* ---------- AI 조언 (서버 /api/advisor) ----------
+   AI가 들어가는 자리: month(월말 결산) · final(결과 화면) · event(결정 이벤트 창) · live(진행 중 조언자 카드).
+   키·모델·공급자는 서버 환경변수로만 정한다 (README 'AI 조언 설정'). 키가 없으면 각 자리에 기본 브리핑이 나온다. */
+const AI = { ready: null, model: null, reason: null };
+async function checkAi() {
+  try {
+    const res = await fetch('/api/advisor', { method: 'GET' });
+    const b = await res.json();
+    Object.assign(AI, { ready: !!b.ready, model: b.model || null, reason: b.reason || null });
+  } catch (e) { Object.assign(AI, { ready: false, reason: 'NO_SERVER' }); }
+  el('aiStatus').textContent = AI.ready ? `AI 조언 연결됨 (${AI.model}) · 10분에 12번까지` : 'AI 조언 아직 연결 안 됨 · 버튼을 누르면 기본 브리핑이 나온다';
+}
+checkAi();
 async function askAdvisor(kind, data) {
+  if (AI.ready === false) throw new Error(AI.reason || 'NO_KEY');   // 연결 안 된 걸 이미 알면 서버를 부르지 않는다
   const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), 25000);
   try {
     const res = await fetch('/api/advisor', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind, advisor: S.cfg.adv, data }), signal: ctrl.signal });
@@ -651,6 +672,27 @@ async function askAdvisor(kind, data) {
     if (!res.ok || !body.text) throw new Error(body.error || `HTTP ${res.status}`);
     return body.text;
   } finally { clearTimeout(timer); }
+}
+const aiFail = msg => msg.includes('NO_KEY') || msg.includes('NO_SERVER') || msg.includes('HTTP 404') ? 'AI 조언이 아직 연결되지 않았다. '
+  : msg.includes('DISABLED') ? 'AI 조언을 잠시 꺼 두었다. '
+  : msg.includes('RATE_LIMIT') ? 'AI 조언은 10분에 12번까지다. 잠시 뒤 다시 눌러 보자. '
+  : 'AI 조언을 불러오지 못했다. ';
+function stateNow() {
+  const me = S.me, capital = me.cash - me.debt - me.emerg;
+  return { difficulty: DIFF[S.cfg.diff].name, date: dateLabel(S.g), phase: PHASES[S.phase].name, cash_man: man(me.cash), netWorth_man: man(capital), debt_man: man(me.debt + me.emerg),
+    marginToBankruptcy_man: man(capital - bankruptLine()), creditGrade: CREDIT[me.credit].g, myPrice: me.price, myQuality: +me.Q.toFixed(1), myBrand: Math.round(me.B), shareToday: Math.round((S.lastShare ?? 0.5) * 100), storesOnStreet: openCount() };
+}
+function eventPayload() {
+  const ev = PEVENTS[S.event.key];
+  return { ...stateNow(), event: { title: ev.title, body: ev.body, options: ev.options.map(o => ({ label: o.label, note: o.note, cost_man: man(o.cost), affordable: canPay(o) })) }, timed: S.event.ticksLeft != null };
+}
+function livePayload() {
+  const pm = projectedMonth(), m = S.mon;
+  return { ...stateNow(),
+    monthSoFar: { revenue_man: man(pm.rev), grossProfit_man: man(pm.gross), expectedOperatingProfit_man: man(pm.opEst), visitors: Math.round(m.visitors), purchaseRate: m.visitors ? Math.round(m.buyers / m.visitors * 100) : 0, daysLeft: DPM - (S.g % DPM) },
+    rivals: openRivals().map(r => ({ name: r.name, price: shownPrice(r), quality: +r.Q.toFixed(1), brand: Math.round(r.B), share: Math.round((r.lastShare ?? 0) * 100), attacking: r.attackLeft > 0 })),
+    myPendingInvestments: S.pending.filter(p => p.who === 'me').map(p => `${INV[p.kind].label} ${p.at - S.g}일 뒤`),
+    effects: S.effects.map(e => e.label), recent: S.log.slice(-6).map(x => x.text) };
 }
 function monthPayload(row) {
   const from = (row.m - 1) * DPM, to = row.m * DPM;
@@ -682,22 +724,26 @@ function finalPayload(r) {
 }
 function wireAi(btnId, boxId, getPayload, kind, fallback) {
   el(btnId).addEventListener('click', async () => {
+    if (!S) return;
     const btn = el(btnId), box = el(boxId);
     btn.disabled = true; btn.textContent = '조언자가 생각하는 중…';
     box.hidden = false; box.className = 'ai-text'; box.textContent = '';
     try {
       box.textContent = `${ADVISORS[S.cfg.adv].name}: ${await askAdvisor(kind, getPayload())}`;
-      btn.hidden = true;
+      if (kind === 'live') { btn.textContent = '✨ 다시 물어보기 (잠시 뒤)'; setTimeout(() => { btn.disabled = false; btn.textContent = '✨ 다시 물어보기'; }, 20000); }
+      else btn.hidden = true;
     } catch (e) {
       box.className = 'ai-text err';
-      box.textContent = (String(e.message).includes('NO_KEY') ? 'AI 키가 설정되지 않았다 (서버 환경변수 OPENAI_API_KEY). ' : 'AI 조언을 불러오지 못했다. ') + '대신 기본 브리핑: ' + fallback();
-      btn.disabled = false; btn.textContent = '✨ 다시 시도';
+      box.textContent = aiFail(String(e.message)) + '대신 기본 브리핑: ' + fallback();
+      btn.disabled = false; btn.textContent = '✨ 다시 시도'; if (AI.ready === false) btn.hidden = true;   // 연결 전이면 다시 눌러도 같다
     }
   });
 }
 let lastSettleRow = null;
 wireAi('stAiBtn', 'stAi', () => monthPayload(lastSettleRow), 'month', () => `${lastSettleRow.m}월 영업이익 ${fmtS(lastSettleRow.op)}, 점유율 ${pct(lastSettleRow.share)}. 장부에서 지난달과 나란히 비교해 보자.`);
 wireAi('rpAiBtn', 'rpAi', () => finalPayload(evaluate()), 'final', () => el('rpBrief').textContent);
+wireAi('evAiBtn', 'evAi', eventPayload, 'event', () => `선택지마다 지금 드는 돈과 운에 맡기는 부분이 다르다. 현금 ${fmtM(S.me.cash)}, 파산선까지 ${fmtM(S.me.cash - S.me.debt - S.me.emerg - bankruptLine())}을 놓고 생각해 보자.`);
+wireAi('liveAiBtn', 'liveAi', livePayload, 'live', () => { const pm = projectedMonth(); return `이번 달 예상 영업이익 ${fmtS(pm.opEst)}, 오늘 점유율 ${pct(S.lastShare ?? 0.5)}. 경쟁사 가격과 내 원가를 나란히 보자.`; });
 function resetAi(btnId, boxId, label) { const b = el(btnId); b.hidden = false; b.disabled = false; b.textContent = label; el(boxId).hidden = true; el(boxId).textContent = ''; }
 
 /* ---------- 결과 리포트 ---------- */
@@ -708,7 +754,8 @@ function showReport() {
   el('rpGrade').textContent = r.grade;
   el('rpGrade').style.color = r.clear ? 'var(--me)' : 'var(--bad)';
   el('rpTitle').textContent = titles[S.ended];
-  el('rpSub').textContent = `${DIFF[S.cfg.diff].name} · ${S.cfg.randomMarket ? `랜덤 시장(${S.cfg.seed}번 — 번호로 고르기에 입력하면 다시 할 수 있다)` : `시장 ${S.cfg.seed}번`} · 최종 순자산 ${fmtM(r.capital)} · 기업가치 ${fmtM(r.value)} (시작 ${fmtM(S.startCash)}) · 같은 시장에서 손대지 않은 가게보다 ${fmtS(r.edge)}` + (S.cfg.contract !== 'none' ? ` · 계약 '${CONTRACTS[S.cfg.contract].name}' ${r.contractOk ? '성공' : '실패'}` : '');
+  el('rpSub').textContent = `${DIFF[S.cfg.diff].name} · ${S.cfg.randomMarket ? `랜덤 시장(${S.cfg.seed}번 — 번호로 고르기에 입력하면 다시 할 수 있다)` : `시장 ${S.cfg.seed}번`} · 시작 ${fmtM(S.startCash)} → 최종 순자산 ${fmtM(r.capital)}` + (S.cfg.contract !== 'none' ? ` · 계약 '${CONTRACTS[S.cfg.contract].name}' ${r.contractOk ? '성공' : '실패'}` : '');
+  renderEdge(r);
   drawChart();
   // facts
   const facts = [];
@@ -741,17 +788,36 @@ function showReport() {
   el('rpRivalQuote').textContent = S.say ? `“${S.say.text}”` : '';
   // compare
   const prev = store('capi.lastRun');
-  const cur = { grade: r.grade, months: endM, capital: r.capital, share: r.shareAvg, diff: DIFF[S.cfg.diff].name, seed: S.cfg.seed };
+  const cur = { grade: r.grade, months: endM, capital: r.capital, share: r.shareAvg, diff: DIFF[S.cfg.diff].name, seed: S.cfg.seed, edge: r.edge };
   const cw = el('rpCompareWrap'), cmp = el('rpCompare');
   if (prev) {
     cw.hidden = false;
     cmp.innerHTML = '';
-    const rowsC = [['', '지난 판', '이번 판'], ['조건', `${prev.diff} · 시장 ${prev.seed}`, `${cur.diff} · 시장 ${cur.seed}`], ['결과', `${prev.grade} · ${prev.months}개월`, `${cur.grade} · ${cur.months}개월`], ['최종 순자산', fmtM(prev.capital), fmtM(cur.capital)], ['평균 점유율', pct(prev.share), pct(cur.share)]];
+    const rowsC = [['', '지난 판', '이번 판'], ['조건', `${prev.diff} · 시장 ${prev.seed}`, `${cur.diff} · 시장 ${cur.seed}`], ['결과', `${prev.grade} · ${prev.months}개월`, `${cur.grade} · ${cur.months}개월`], ['최종 순자산', fmtM(prev.capital), fmtM(cur.capital)], ['기준 가게보다 (등급 근거)', prev.edge == null ? '-' : fmtS(prev.edge), fmtS(cur.edge)], ['평균 점유율', pct(prev.share), pct(cur.share)]];
     rowsC.forEach((rw, i) => rw.forEach(c => { const s = document.createElement('span'); s.textContent = c; if (i === 0 || rw[0] === c) s.className = 'h'; cmp.append(s); }));
   } else cw.hidden = true;
   store('capi.lastRun', cur);
   resetAi('rpAiBtn', 'rpAi', '✨ 조언자에게 AI 총평 듣기');
   el('report').hidden = false;
+}
+
+// 등급 근거: 같은 시장에서 아무것도 안 한 가게(기준 가게)와 나란히 놓는다
+function renderEdge(r) {
+  const box = el('rpEdge'), baseValue = S.startCash + r.baseGain, [gS, gA, gB, gC] = BAL.grade.map(x => x * D().cash);
+  const cls = v => v >= 0 ? 'pos' : 'neg';
+  box.innerHTML = '';
+  const head = document.createElement('div'); head.className = 'edge-head';
+  head.innerHTML = `<span>기준 가게보다</span><b class="num ${cls(r.edge)}">${fmtS(r.edge)}</b>`;
+  const grid = document.createElement('div'); grid.className = 'kv';
+  kv(grid, [
+    ['기준 가게 · 같은 시장에서 12,000원 그대로, 아무것도 안 함', `기업가치 ${fmtM(baseValue)}`],
+    ['내 가게', `기업가치 ${fmtM(r.value)}`, cls(r.value - baseValue)],
+    ['기업가치 = 순자산 + 오른 브랜드 + 투자의 남은 가치 + 점유율 우위', `내 순자산 ${fmtM(r.capital)}`],
+  ]);
+  const note = document.createElement('div'); note.className = 'note';
+  note.textContent = `등급은 번 돈이 아니라 같은 시장의 기준 가게보다 얼마나 잘했는지로 매긴다. 경기가 나쁜 시장이면 돈을 잃어도 기준 가게보다 덜 잃으면 높은 등급이다. `
+    + `이 난도 기준: S ${fmtS(gS)} 이상 · A ${fmtS(gA)} · B ${fmtS(gB)} · C ${fmtS(gC)} · 그 아래 D` + (S.cfg.contract !== 'none' ? ' · 계약에 성공하면 한 단계 위' : '') + (r.clear ? '' : ' · 파산하면 F');
+  box.append(head, grid, note);
 }
 
 function briefing(r, attD, calm, mg) {
@@ -766,26 +832,36 @@ function drawChart() {
   const svg = el('rpChart'), months = S.months, n = Math.max(1, months.length);
   const L = 56, R = 664, X = i => L + (i / n) * (R - L);
   const caps = months.map(x => man(x.capital));
-  const top = Math.max(man(S.startCash), ...caps, 0), bot = Math.min(0, ...caps);
+  // 눈금은 100·200·500·1,000·2,000·5,000만 단위로 딱 떨어지게
+  const rawTop = Math.max(man(S.startCash), ...caps, 0), rawBot = Math.min(0, ...caps);
+  const stepV = [100, 200, 500, 1000, 2000, 5000, 10000].find(v => (rawTop - rawBot) / v <= 5) || 20000;
+  const top = Math.ceil(rawTop / stepV) * stepV || stepV, bot = Math.floor(rawBot / stepV) * stepV;
   const span = Math.max(1, top - bot);
   const Y1 = v => 30 + (1 - (v - bot) / span) * 140;
   const phaseTint = ['rgba(108,203,155,.10)', 'rgba(108,203,155,.06)', 'rgba(0,0,0,0)', 'rgba(234,165,60,.10)', 'rgba(242,103,95,.12)'];
   let h = '';
   months.forEach((x, i) => { h += `<rect x="${X(i)}" y="30" width="${X(i + 1) - X(i)}" height="140" fill="${phaseTint[x.phase]}"/>`; });
   S.attacks.forEach(a => { const s = a.start / DPM, e = Math.min(a.end / DPM, n); if (s < n) h += `<rect x="${X(s)}" y="30" width="${Math.max(2, X(e) - X(s))}" height="140" fill="rgba(164,149,255,.16)"/>`; });
-  const steps = 4; for (let k = 0; k <= steps; k++) { const v = Math.round(bot + span * k / steps); h += `<line x1="${L}" x2="${R}" y1="${Y1(v)}" y2="${Y1(v)}" stroke="var(--line)"/><text x="${L - 6}" y="${Y1(v) + 4}" text-anchor="end" font-size="11" fill="var(--muted)">${v.toLocaleString('ko-KR')}만</text>`; }
+  for (let v = bot; v <= top; v += stepV) { h += `<line x1="${L}" x2="${R}" y1="${Y1(v)}" y2="${Y1(v)}" stroke="var(--line)"/><text x="${L - 6}" y="${Y1(v) + 4}" text-anchor="end" font-size="11" fill="var(--muted)">${v.toLocaleString('ko-KR')}만</text>`; }
   if (bot < 0) h += `<line x1="${L}" x2="${R}" y1="${Y1(0)}" y2="${Y1(0)}" stroke="var(--bad)" stroke-dasharray="4 3"/>`;
   const pts = [[X(0), Y1(man(S.startCash))]].concat(months.map((x, i) => [X(i + 1), Y1(man(x.capital))]));
   h += `<polyline points="${pts.map(p => p.join(',')).join(' ')}" fill="none" stroke="var(--me)" stroke-width="2.5"/>`;
   pts.slice(1).forEach(p => { h += `<circle cx="${p[0]}" cy="${p[1]}" r="3" fill="var(--me)"/>`; });
   h += `<text x="${L}" y="18" font-size="12" font-weight="600" fill="var(--fg)">순자산(만원) · 배경: 경기 국면 · 보라 띠: 경쟁사 공세</text>`;
   const marks = { q: '품질', mkt: '광고', edu: '교육', cost: '설비', remodel: '리모델', member: '멤버십', loan: '대출', price: '가격' };
-  const used = {};
+  // 결정 표시: 글자가 겹치면 아랫줄로, 두 줄 다 차면 선만 긋는다. 가격은 바꾼 날이 많아 '가격 n회'로 묶는다
+  const rowEnd = [-99, -99], priceDays = [];
   S.decisions.filter(dd => marks[dd.kind]).forEach(dd => {
-    const xx = X(dd.g / DPM); const key = Math.round(xx / 6); used[key] = (used[key] || 0) + 1; if (used[key] > 2) return;
-    const yy = 176 + (used[key] - 1) * 12;
-    h += `<line x1="${xx}" x2="${xx}" y1="30" y2="170" stroke="var(--fg)" stroke-opacity=".18"/><text x="${xx}" y="${yy + 8}" text-anchor="middle" font-size="10" fill="var(--fg)">${marks[dd.kind]}</text>`;
+    const xx = X(dd.g / DPM);
+    if (dd.kind === 'price') { priceDays.push(xx); return; }
+    h += `<line x1="${xx}" x2="${xx}" y1="30" y2="170" stroke="var(--fg)" stroke-opacity=".18"/>`;
+    const w = marks[dd.kind].length * 10 + 4, row = rowEnd.findIndex(end => xx - w / 2 > end);
+    if (row < 0) return;
+    rowEnd[row] = xx + w / 2;
+    h += `<text x="${xx}" y="${184 + row * 12}" text-anchor="middle" font-size="10" fill="var(--fg)">${marks[dd.kind]}</text>`;
   });
+  for (const xx of priceDays) h += `<line x1="${xx}" x2="${xx}" y1="166" y2="170" stroke="var(--me)" stroke-width="1.5"/>`;
+  if (priceDays.length) h += `<text x="${R}" y="196" text-anchor="end" font-size="10" fill="var(--muted)">짧은 주황 눈금: 가격 변경 ${priceDays.length}회</text>`;
   const Y2 = v => 300 - v * 90;
   h += `<text x="${L}" y="214" font-size="12" font-weight="600" fill="var(--fg)">월 평균 점유율${months.some(x => x.n > 2.05) ? ' · 보라 선: 공정 몫(1 ÷ 가게 수)' : ''}</text>`;
   h += `<line x1="${L}" x2="${R}" y1="${Y2(0.5)}" y2="${Y2(0.5)}" stroke="var(--line)" stroke-dasharray="3 3"/><text x="${L - 6}" y="${Y2(0.5) + 4}" text-anchor="end" font-size="11" fill="var(--muted)">50%</text>`;
@@ -850,6 +926,7 @@ renderAlloc();
     box.append(b);
   }
 })();
+for (const id of ['seedIn', 'rmSeed']) el(id).addEventListener('input', e => { const v = e.target.value.replace(/[^0-9]/g, '').slice(0, 6); if (v !== e.target.value) { e.target.value = v; toast('시장 번호는 숫자만 넣을 수 있다.'); } });
 el('seedRnd').addEventListener('click', () => { el('seedIn').value = 1000 + Math.floor(Math.random() * 9000); });
 
 function begin(cfg) {
@@ -919,7 +996,7 @@ function previewNick() {
   el('nickFace').src = faceOf(v || '?');
   if (!v) { msg.className = 'note'; msg.textContent = '가입 없이 닉네임만 정하면 바로 시작한다. 멀티플레이에서 다른 사람에게 보이는 이름이다.'; return false; }
   if (!NICK_OK.test(v)) { msg.className = 'note err'; msg.textContent = '2~10자의 한글·영문·숫자로 정해 주세요.'; return false; }
-  msg.className = 'note'; msg.textContent = `거리에서 '${v} 사장님'으로 불린다. 얼굴은 닉네임에 따라 정해진다.`; return true;
+  msg.className = 'note'; msg.textContent = `거리에서 '${v} 사장님'으로 불린다. 얼굴은 닉네임에 따라 정해진다. (${[...v].length}/10자)`; return true;
 }
 el('nickIn').addEventListener('input', previewNick);
 el('nickIn').addEventListener('keydown', e => { if (e.key === 'Enter') el('entryGo').click(); });
@@ -944,11 +1021,12 @@ function resumeGame() {
   try { s = restore(localStorage.getItem(SAVE_KEY)); } catch (e) { clearSave(); renderResume(); return toast('저장된 판을 읽지 못해 지웠다.'); }
   setS(s);
   VIS.cust = []; VIS.queue = []; VIS.pops = []; acc = 0;
-  pauses.clear(); pauses.add('user'); speed = 1; syncSpeed();
+  pauses.clear(); if (!S.settleOpen) pauses.add('user'); speed = S.uiSpeed || 1; syncSpeed();   // 결산 창이 다시 뜨면 그 창이 시간을 멈춘다
   showFront(null);
   ['report', 'ledger', 'eventModal', 'settleModal', 'guide'].forEach(id => el(id).hidden = true);
   hooks.news(); hooks.event(); updateHUD();
-  toast(`${dateLabel(S.g)}부터 이어간다. 준비되면 Space로 시간을 흐르게 하자.`);
+  if (S.settleOpen && S.months[S.settleOpen - 1]) hooks.banner(S.months[S.settleOpen - 1]);
+  toast(S.settleOpen ? `${S.settleOpen}월 결산부터 이어간다 (${speed}배속).` : `${dateLabel(S.g)}부터 이어간다 (${speed}배속). 준비되면 Space로 시간을 흐르게 하자.`);
 }
 el('resumeGo').addEventListener('click', resumeGame);
 el('resumeDrop').addEventListener('click', () => { clearSave(); renderResume(); });
@@ -1096,7 +1174,7 @@ const AUDIO_FILES = {
   },
 };
 const PHASE_BGM = ['boom', 'growth', 'stable', 'contraction', 'recession'];
-const SND = { master: 0.5, bgmOn: true, sfxOn: true, ...(store('capi.audio') || {}) };
+const SND = { master: 0.5, bgmOn: true, sfxOn: true, coinOn: true, autoSlow: true, ...(store('capi.audio') || {}) };
 let bgmEl = null, bgmKey = null, unlocked = false;
 const bgmVol = () => SND.master * (pauses.has('user') || pauses.has('hidden') ? 0.35 : 1);
 
@@ -1118,11 +1196,11 @@ function playSFX(key) {
 // 합성 효과음: 파일 없이 Web Audio로 만든다 (구매·공세·새 가게·폐업·충격·이벤트·클리어·파산)
 // 음표: [주파수, 시작(초), 길이(초), 파형, 음량, 끝 주파수(선택)]
 const SYNTH = {
-  coin:     { gap: 0.12, notes: [[1319, 0, 0.06, 'square', 0.035], [1976, 0.05, 0.09, 'square', 0.03]] },
+  coin:     { gap: 0.45, notes: [[1047, 0, 0.07, 'triangle', 0.03], [1568, 0.05, 0.1, 'triangle', 0.025]] },   // 손님이 몰려도 0.45초에 한 번까지, 부드러운 삼각파
   attack:   { notes: [[523, 0, 0.16, 'sawtooth', 0.07, 392], [523, 0.2, 0.16, 'sawtooth', 0.07, 392], [523, 0.4, 0.22, 'sawtooth', 0.07, 349]] },
   open:     { notes: [[784, 0, 0.18, 'triangle', 0.12], [659, 0.18, 0.28, 'triangle', 0.12]] },
   close:    { notes: [[392, 0, 0.14, 'triangle', 0.1], [523, 0.13, 0.14, 'triangle', 0.1], [784, 0.26, 0.24, 'triangle', 0.1]] },
-  shock:    { notes: [[110, 0, 0.35, 'sine', 0.22, 70], [330, 0.05, 0.2, 'triangle', 0.08], [247, 0.25, 0.3, 'triangle', 0.08]] },
+  shock:    { notes: [[110, 0, 0.35, 'sine', 0.12, 70], [330, 0.05, 0.2, 'triangle', 0.08], [247, 0.25, 0.3, 'triangle', 0.08]] },
   event:    { notes: [[660, 0, 0.1, 'triangle', 0.1], [880, 0.11, 0.16, 'triangle', 0.1]] },
   clear:    { notes: [[523, 0, 0.14, 'square', 0.06], [659, 0.14, 0.14, 'square', 0.06], [784, 0.28, 0.14, 'square', 0.06], [1047, 0.42, 0.45, 'square', 0.06]] },
   bankrupt: { notes: [[392, 0, 0.25, 'sawtooth', 0.06], [349, 0.25, 0.25, 'sawtooth', 0.06], [311, 0.5, 0.25, 'sawtooth', 0.06], [262, 0.75, 0.7, 'sawtooth', 0.06, 196]] },
@@ -1130,7 +1208,7 @@ const SYNTH = {
 let actx = null; const synthLast = {};
 function playSynth(key) {
   const def = SYNTH[key];
-  if (!def || !SND.sfxOn || !unlocked) return;
+  if (!def || !SND.sfxOn || !unlocked || (key === 'coin' && !SND.coinOn)) return;
   try {
     if (!actx) { const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return; actx = new AC(); }
     if (actx.state === 'suspended') actx.resume();
@@ -1161,7 +1239,7 @@ function syncBgm() {
   playBGM(desiredBgm());
   if (bgmEl) bgmEl.volume = bgmVol();
 }
-function saveSnd() { store('capi.audio', { master: SND.master, bgmOn: SND.bgmOn, sfxOn: SND.sfxOn }); }
+function saveSnd() { store('capi.audio', { master: SND.master, bgmOn: SND.bgmOn, sfxOn: SND.sfxOn, coinOn: SND.coinOn, autoSlow: SND.autoSlow }); }
 
 // 브라우저는 첫 클릭 전 소리 재생을 막는다 → 첫 입력 때 켠다
 const unlockAudio = () => { if (unlocked) return; unlocked = true; syncBgm(); };
@@ -1180,14 +1258,16 @@ document.addEventListener('click', e => {
 (() => {
   const btn = el('btnSound'), panel = el('soundPanel');
   const sync = () => {
-    el('sndBgm').checked = SND.bgmOn; el('sndSfx').checked = SND.sfxOn;
+    el('sndBgm').checked = SND.bgmOn; el('sndSfx').checked = SND.sfxOn; el('sndCoin').checked = SND.coinOn; el('sndCoin').disabled = !SND.sfxOn; el('optAutoSlow').checked = SND.autoSlow;
     el('sndVol').value = Math.round(SND.master * 100); el('sndVolLabel').textContent = Math.round(SND.master * 100) + '%';
-    btn.textContent = SND.bgmOn || SND.sfxOn ? '소리' : '음소거';
+    btn.textContent = SND.bgmOn || SND.sfxOn ? '설정' : '설정 · 음소거';
   };
   btn.addEventListener('click', () => { const open = panel.hidden; panel.hidden = !open; btn.setAttribute('aria-expanded', String(open)); });
   document.addEventListener('click', e => { if (!panel.hidden && !e.target.closest('.sound-wrap')) { panel.hidden = true; btn.setAttribute('aria-expanded', 'false'); } });
   el('sndBgm').addEventListener('change', e => { SND.bgmOn = e.target.checked; saveSnd(); sync(); syncBgm(); });
   el('sndSfx').addEventListener('change', e => { SND.sfxOn = e.target.checked; saveSnd(); sync(); });
+  el('sndCoin').addEventListener('change', e => { SND.coinOn = e.target.checked; saveSnd(); sync(); });
+  el('optAutoSlow').addEventListener('change', e => { SND.autoSlow = e.target.checked; saveSnd(); sync(); });
   el('sndVol').addEventListener('input', e => { SND.master = +e.target.value / 100; saveSnd(); sync(); if (bgmEl) bgmEl.volume = bgmVol(); });
   sync();
 })();

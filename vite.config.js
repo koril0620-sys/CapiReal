@@ -6,7 +6,7 @@ function devApi(env) {
     name: 'dev-api-advisor',
     configureServer(server) {
       server.middlewares.use('/api/advisor', async (req, res) => {
-        for (const k of ['OPENAI_API_KEY', 'VITE_OPENAI_API_KEY']) {
+        for (const k of ['OPENAI_API_KEY', 'VITE_OPENAI_API_KEY', 'AI_PROVIDER', 'AI_MODEL', 'AI_DISABLED']) {
           if (env[k] && !process.env[k]) process.env[k] = env[k]
         }
         let body = ''
