@@ -415,7 +415,7 @@ function updateHUD() {
   el('credit').textContent = `${CREDIT[me.credit].g} · 한도 ${fmtM(creditLimit())}`;
   const line = bankruptLine(), marginNow = capital - line;
   el('mhDate').textContent = el('dateLabel').textContent; el('mhCash').textContent = fmtM(me.cash); el('mhShare').textContent = pct(S.lastShare ?? 0.5);
-  el('mhMargin').textContent = fmtM(marginNow); el('mhMargin').className = 'num' + (marginNow < 10000000 ? ' neg' : ''); el('mhPause').textContent = pauses.has('user') ? '재개' : '정지';
+  el('mhMargin').textContent = fmtM(marginNow); el('mhMargin').className = 'num' + (marginNow < 10000000 ? ' neg' : ''); el('mhPause').textContent = pauses.has('user') ? '재개' : '정지'; el('mhPrice').textContent = fmtWon(me.price);
   const er = el('erosion'); er.textContent = `파산선 ${fmtM(line)}`; er.className = 'pill' + (marginNow < 10000000 ? ' bad' : marginNow < 25000000 ? ' warn' : '');
   const pm = projectedMonth();
   el('mRev').textContent = fmtM(pm.rev); el('mGross').textContent = fmtM(pm.gross);
@@ -443,6 +443,7 @@ function updateHUD() {
   let vh = '<span class="h"></span>' + cols.map(c => `<span class="h" style="color:${c.color}">${c.name}</span>`).join('');
   for (const [lbl, k] of [['가격', 'p'], ['품질', 'q'], ['브랜드', 'b'], ['점유율', 'sh']]) vh += `<span class="h">${lbl}</span>` + cols.map(c => `<span class="num" style="color:${c.color}">${c[k]}</span>`).join('');
   if (vs.dataset.h !== vh) { vs.innerHTML = vh; vs.dataset.h = vh; }
+  el('fairNote').textContent = n > 2 ? `· 가게 ${n}곳, 공정 몫 ${pct(1 / n)}` : '';
   const lc = el('lvChip'); lc.textContent = `경쟁 ${S.tier}단계 · 가게 ${n}곳`;
   // 대표 카드: 방금 말한 경쟁사 대표(없으면 뉴웨이브)
   const spk = (S.say && rivalById(S.say.who)) || S.main, ceo = spk.ceo;
@@ -452,7 +453,9 @@ function updateHUD() {
   el('rvQuote').textContent = S.say ? `“${S.say.text}”` : '';
   const stLines = S.rivals.map(r => r.state === 'coming' ? `${r.name}: 개업 준비 중 · ${r.openAt - S.g}일 뒤 개업` : r.state === 'closed' ? `${r.name}: 폐업` :
     r.attackLeft > 0 ? `${r.name}: '${r.label}' 공세 중 · ${r.attackLeft}일 남음` : r.retrench ? `${r.name}: 자금난, 공세 중단` : `${r.name}: 관망 중`);
-  const stHtml = stLines.map(t => `<div>${t}</div>`).join('') + (d.infoDelay ? '<div>*경쟁사 가격은 하루 늦게 보인다</div>' : '');
+  const idle = S.rivals.filter(r => r.state === 'open' && !(r.attackLeft > 0) && !r.retrench).map(r => r.name);
+  const lines2 = stLines.filter(t => !t.endsWith(': 관망 중')).concat(idle.length ? [`${idle.join('·')}: 관망 중`] : []);
+  const stHtml = lines2.map(t => `<div>${t}</div>`).join('') + (d.infoDelay ? '<div>*경쟁사 가격은 하루 늦게 보인다</div>' : '');
   if (el('rvState').dataset.h !== stHtml) { el('rvState').innerHTML = stHtml; el('rvState').dataset.h = stHtml; }
   const pend = el('pending'); pend.innerHTML = '';
   for (const p of S.pending) {
