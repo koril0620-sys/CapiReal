@@ -1,0 +1,1216 @@
+// 화면·입력·소리 (게임 규칙과 계산은 engine.js)
+import {
+  ADVISORS, ALLOC_B, ALLOC_Q, BANKRUPT_LINE, BASE, BASKET, CEO, CONTRACTS, CONV, CONV_BASE, CREDIT, D, DIFF, DPM, EMERG_LIMIT, EMERG_RATE, ENTRANTS, ENTRANT_IMG, ESC, FIXED, INV, MAIN_COLORS, MAX_RIVALS, MONTHS, PEVENTS, PHASES, RANDOM_EVENT_KEYS, REF, RIVAL_CEO, S, SAVE_KEY, SAVE_VER, SEC_DAY, SEGS, SEG_MIX, SHOCKS, TICKS, TRAFFIC, TRANS, UPC, addEffect, attract, avg, bankruptLine, bankruptRival, blankMon, borrow, canPay, clamp, constructEntrant, contractAlive, contractMilestones, contractSegMod, creditLimit, dateLabel, dateOf, decideOne, effMul, effSum, endDay, endGame, endMonth, engineTick, evaluate, fixedCost, fmtM, fmtS, fmtWon, hasC, hooks, iga, inRecession, invCost, invDelay, invest, isPaused, josa, leadRival, locked, man, marketSize, mkEntrant, mkRival, newGame, news, openCount, openEntrant, openRivals, pauses, pct, pickPhase, priceOf, projectedMonth, rand, rand2, rand3, rand4, rand5, relShare, repay, resolveEvent, restore, rivalById, rivalDecide, rivalPrice, rivalSay, runScheduled, scheduleExtraEvents, segMix, segProbs, setPrice, setS, shownPrice, simulate, snapshot, startAttack, unitCost, worsenCredit,
+} from './engine.js';
+
+const $ = s => document.querySelector(s);
+
+const IMG = {};
+
+const imgOf = src => { if (!IMG[src]) { const im = new Image(); im.src = src; IMG[src] = im; } return IMG[src]; };
+
+for (const v of Object.values(RIVAL_CEO)) imgOf(v.img);
+
+// 신규 경쟁사 대표 초상화: 16×16 픽셀로 그려 이미지로 쓴다
+function makeFace(f) {
+  const c = document.createElement('canvas'); c.width = c.height = 16; const g = c.getContext('2d');
+  const p = (x, y, w, h, col) => { g.fillStyle = col; g.fillRect(x, y, w, h); };
+  p(0, 0, 16, 16, f.bg); p(0, 12, 16, 4, 'rgba(0,0,0,.18)');
+  p(3, 12, 10, 4, f.shirt); p(6, 11, 4, 2, '#e8b58e');
+  p(4, 4, 8, 8, '#f0c9a0');
+  if (f.style === 0) { p(4, 2, 8, 3, f.hair); p(3, 3, 1, 4, f.hair); p(12, 3, 1, 4, f.hair); }
+  else if (f.style === 1) { p(3, 2, 10, 3, f.hair); p(3, 4, 2, 9, f.hair); p(11, 4, 2, 9, f.hair); }
+  else if (f.style === 2) { p(4, 1, 8, 3, f.hair); p(5, 0, 2, 1, f.hair); p(9, 0, 3, 1, f.hair); p(12, 3, 1, 2, f.hair); }
+  else { p(4, 3, 8, 2, f.hair); p(4, 5, 1, 2, f.hair); p(11, 5, 1, 2, f.hair); }
+  p(6, 7, 1, 1, '#1b1f2a'); p(9, 7, 1, 1, '#1b1f2a'); p(7, 10, 2, 1, '#a0604a');
+  if (f.style === 3) { p(5, 7, 6, 1, '#1b1f2a'); p(6, 7, 1, 1, '#555'); p(9, 7, 1, 1, '#555'); }
+  return c.toDataURL();
+}
+
+
+for (const e of ENTRANTS) { try { ENTRANT_IMG[e.key] = makeFace(e.face); } catch (err) { ENTRANT_IMG[e.key] = ''; } if (ENTRANT_IMG[e.key]) imgOf(ENTRANT_IMG[e.key]); }
+
+const saveInfo = () => { try { const o = JSON.parse(localStorage.getItem(SAVE_KEY) || 'null'); return o && o.v === SAVE_VER && o.S && !o.S.ended ? { at: o.at, g: o.S.g, cfg: o.S.cfg } : null; } catch (e) { return null; } };
+
+function clearSave() { try { localStorage.removeItem(SAVE_KEY); } catch (e) { /* 저장소를 못 쓰면 무시 */ } }
+
+function autosave() {
+  if (!S || S.ended || S.cfg.noSave) return;
+  try { localStorage.setItem(SAVE_KEY, snapshot()); } catch (e) { /* 용량 초과·사생활 보호 모드: 저장만 건너뛴다 */ }
+}
+
+let speed = 1, acc = 0;
+window.__capiSim = simulate;
+/* =================== 화면 =================== */
+const cv = $('#scene'), ctx = cv.getContext('2d');
+const W = 384, H = 176;
+ctx.setTransform(2, 0, 0, 2, 0, 0);
+ctx.imageSmoothingEnabled = false;
+const ME = { x: 22, w: 146, door: 95 }, RV = { x: 216, w: 146, door: 289 };
+/* 거리 배치: 가게 2곳은 원래 배치 그대로, 3~4곳이면 폭을 나눠 나란히 선다 */
+const LAYOUTS = {};
+function streetLayout() {
+  const n = S ? 1 + S.rivals.length : 2;
+  if (LAYOUTS[n]) return LAYOUTS[n];
+  let L;
+  if (n <= 2) L = { me: { ...ME, wins: [ME.x + 10, ME.x + ME.w - 52], wide: true }, rv: [{ ...RV, wins: [RV.x + 10, RV.x + RV.w - 52], wide: true }], lamps: [8, 192, 376] };
+  else {
+    const margin = n === 3 ? 6 : 4, gap = n === 3 ? 6 : 4, w = Math.floor((W - 2 * margin - gap * (n - 1)) / n);
+    const st = Array.from({ length: n }, (_, i) => {
+      const x = margin + i * (w + gap);
+      return n === 3 ? { x, w, door: x + Math.round(w / 2), wins: [x + 6, x + w - 48] } : { x, w, door: x + w - 22, wins: [x + 6] };
+    });
+    L = { me: st[0], rv: st.slice(1), lamps: st.slice(1).map(s => s.x - gap / 2) };
+  }
+  return (LAYOUTS[n] = L);
+}
+const SKY = [['#2d6aa0', '#b4dcec'], ['#3a6890', '#b3cddc'], ['#46617e', '#a3b4c2'], ['#4b5565', '#8b95a2'], ['#363b46', '#666d79']];
+const skyline = [];
+(() => { let x = -4; while (x < W) { const w = 16 + (Math.random() * 30 | 0), h = 34 + (Math.random() * 54 | 0); skyline.push({ x, w, h, lit: Math.random() }); x += w + 1; } })();
+const VIS = { cust: [], queue: [], pops: [], rain: [], t: 0 };
+
+// 엔진이 고른 손님 무리가 그대로 거리에 나온다 (1명 = 손님 S.groupSize명). 옷 색 = 손님 유형
+hooks.spawn = (list) => {
+  const tickSec = SEC_DAY / TICKS;
+  for (const g of list) VIS.queue.push({ delay: Math.random() * tickSec, target: g.t, buy: g.buy, seg: g.seg });
+};
+
+const storeColor = t => t === 'me' ? '#f0b44c' : (S && S.rivals[t] && S.rivals[t].colors ? S.rivals[t].colors.sign : '#a495ff');
+function updateVisual(gdt) {
+  VIS.t += gdt;
+  for (const q of VIS.queue) q.delay -= gdt;
+  const ready = VIS.queue.filter(q => q.delay <= 0);
+  VIS.queue = VIS.queue.filter(q => q.delay > 0);
+  for (const q of ready) {
+    if (VIS.cust.length > 700) break;   // 안전장치 (보통은 닿지 않는다)
+    const fromLeft = Math.random() < 0.5, y0 = 137 + (Math.random() * 9 | 0);
+    VIS.cust.push({ x: fromLeft ? -6 : W + 6, y: y0, y0, dir: fromLeft ? 1 : -1, target: q.target, buy: q.buy, seg: q.seg, state: 'walk', shirt: SEGS[q.seg].color, sp: 42 + Math.random() * 18, ph: Math.random() * 6 });
+  }
+  const L = streetLayout();
+  for (const c of VIS.cust) {
+    if (c.state === 'walk' || c.state === 'leave') {
+      c.x += c.dir * c.sp * gdt; c.ph += gdt * 10;
+      if (c.state === 'walk') {
+        const door = c.target === 'me' ? L.me.door : typeof c.target === 'number' && S && S.rivals[c.target] && S.rivals[c.target].state === 'open' && L.rv[c.target] ? L.rv[c.target].door : null;
+        if (door != null && Math.abs(c.x - door) < 3) { c.state = 'enter'; c.x = door + (Math.random() * 8 - 4); }
+      }
+      if (c.x < -10 || c.x > W + 10) c.dead = true;
+    } else if (c.state === 'enter') {
+      c.y -= 22 * gdt; c.ph += gdt * 10;
+      if (c.y < 126) { c.state = 'inside'; c.wait = 0.35 + Math.random() * 0.5; if (c.buy) { VIS.pops.push({ x: c.x, y: 112, life: 0.7, me: c.target === 'me', color: storeColor(c.target) }); if (c.target === 'me') hooks.sfx?.('coin'); } }
+    } else if (c.state === 'inside') {
+      c.wait -= gdt;
+      if (c.wait <= 0) { c.state = 'exit'; if (!c.buy) VIS.pops.push({ x: c.x, y: 114, life: 0.6, text: '…', color: '#b8bfcc' }); }
+    } else if (c.state === 'exit') {
+      c.y += 22 * gdt; c.ph += gdt * 10;
+      if (c.y >= c.y0) { c.y = c.y0; c.state = 'leave'; }
+    }
+  }
+  VIS.cust = VIS.cust.filter(c => !c.dead);
+  for (const p of VIS.pops) { p.life -= gdt; p.y -= 14 * gdt; }
+  VIS.pops = VIS.pops.filter(p => p.life > 0);
+  const ph = S ? S.phase : 2, want = ph === 4 ? 70 : ph === 3 ? 28 : 0;
+  while (VIS.rain.length < want) VIS.rain.push({ x: Math.random() * W, y: Math.random() * H, v: 120 + Math.random() * 60 });
+  if (VIS.rain.length > want) VIS.rain.length = want;
+  for (const r of VIS.rain) { r.y += r.v * gdt; r.x -= r.v * 0.25 * gdt; if (r.y > 150) { r.y = -4; r.x = Math.random() * (W + 40); } }
+}
+
+function px(x, y, w, h, c) { ctx.fillStyle = c; ctx.fillRect(Math.round(x), Math.round(y), w, h); }
+function text(t, x, y, font, color, align = 'center') { ctx.font = font; ctx.fillStyle = color; ctx.textAlign = align; ctx.textBaseline = 'middle'; ctx.fillText(t, x, y); }
+
+const hexRGB = h => [1, 3, 5].map(i => parseInt(h.slice(i, i + 2), 16));
+const mix = (a, b, t) => { const A = hexRGB(a), B = hexRGB(b); return `rgb(${A.map((v, i) => Math.round(v + (B[i] - v) * t)).join(',')})`; };
+const NIGHT = ['#0a0f20', '#1c2640'];
+const STARS = Array.from({ length: 46 }, () => ({ x: Math.random() * W | 0, y: Math.random() * 74 | 0 }));
+const LAMPS = [8, 192, 376];
+const blinkOn = () => Math.floor(VIS.t * 2.4) % 2 === 0;
+
+function priceTag(st, o) {
+  const { x, w } = st, right = o.tagSide === 'right' && st.wins.length === 2, tx = right ? x + w - 50 : x + 4;
+  px(tx, 120, 46, 11, '#f3eee0');
+  text(o.price, tx + 23, 125.8, "600 8.5px 'IBM Plex Sans KR', sans-serif", '#1b1f2a');
+}
+function billboard(st, o) {
+  const { x, w } = st, bx = o.tagSide === 'right' ? x + w - 64 : x + 14;
+  px(bx + 6, 40, 2, 12, '#6d7486'); px(bx + 48, 40, 2, 12, '#6d7486');
+  px(bx, 26, 56, 16, o.sign); px(bx + 2, 28, 52, 12, '#fffaf0');
+  text('광고 중!', bx + 28, 34.3, "13px 'Do Hyeon', sans-serif", o.signDark);
+}
+function panes(st, o) {
+  const { door } = st;
+  st.wins.forEach(wx => { px(wx + 2, 88, 18, 11, o.glass); px(wx + 22, 88, 18, 11, o.glass); px(wx + 2, 101, 18, 11, o.glass); px(wx + 22, 101, 18, 11, o.glass); });
+  px(door - 9, 100, 8, 32, o.glass); px(door + 1, 100, 8, 32, o.glass);
+}
+function scaffold(st, label) {
+  const { x, w } = st;
+  ctx.strokeStyle = 'rgba(210,214,222,.75)'; ctx.lineWidth = 1;
+  for (let i = 0; i <= 4; i++) { ctx.beginPath(); ctx.moveTo(x + 4 + i * ((w - 8) / 4) + .5, 48); ctx.lineTo(x + 4 + i * ((w - 8) / 4) + .5, 132); ctx.stroke(); }
+  for (let yy = 56; yy <= 120; yy += 16) { ctx.beginPath(); ctx.moveTo(x + 4, yy + .5); ctx.lineTo(x + w - 4, yy + .5); ctx.stroke(); }
+  px(x + w / 2 - 22, 44, 44, 10, '#e2c04a'); text(label, x + w / 2, 49.3, "600 7.5px 'IBM Plex Sans KR', sans-serif", '#1b1f2a');
+}
+function drawStore(st, o) {
+  const { x, w, door } = st;
+  px(x - 2, 52, w + 4, 4, o.trim);
+  px(x, 56, w, 76, o.wall);
+  for (let yy = 60; yy < 132; yy += 8) px(x, yy, w, 1, o.wallLine);
+  px(x + 8, 60, w - 16, 18, o.sign);
+  px(x + 8, 77, w - 16, 1, 'rgba(0,0,0,.25)');
+  text(o.name, x + w / 2, 69.5, "15px 'Do Hyeon', sans-serif", o.signText);
+  st.wins.forEach(wx => { px(wx, 86, 42, 28, '#1a1f2b'); px(wx - 2, 114, 46, 3, o.trim); });
+  px(door - 11, 98, 22, 34, '#1a1f2b'); px(door - 13, 94, 26, 4, o.trim);
+  ctx.globalAlpha = clamp(0.35 + o.share * 0.9, 0.25, 1); panes(st, o); ctx.globalAlpha = 1;
+  priceTag(st, o);
+  if (o.scaffold) scaffold(st, '설비 공사');
+  if (o.billboard) billboard(st, o);
+}
+// 폐업한 자리 / 개업 준비 중인 자리
+function drawShut(st, o) {
+  const { x, w, door } = st, closed = o.state === 'closed';
+  px(x - 2, 52, w + 4, 4, '#2a2d36');
+  px(x, 56, w, 76, closed ? '#3a3e4a' : '#4a4740');
+  for (let yy = 60; yy < 132; yy += 8) px(x, yy, w, 1, 'rgba(0,0,0,.12)');
+  px(x + 8, 60, w - 16, 18, closed ? '#5b606e' : '#d8cfa8');
+  text(closed ? '폐업' : '개업 준비', x + w / 2, 69.5, "15px 'Do Hyeon', sans-serif", closed ? '#2a2d36' : '#3a3420');
+  const shutter = (sx, sy, sw, sh) => { px(sx, sy, sw, sh, '#6b707c'); for (let yy = sy + 2; yy < sy + sh; yy += 3) px(sx, yy, sw, 1, 'rgba(0,0,0,.25)'); };
+  st.wins.forEach(wx => { if (closed) shutter(wx, 86, 42, 28); else px(wx, 86, 42, 28, '#e9e2c8'); px(wx - 2, 114, 46, 3, '#2a2d36'); });
+  if (closed) shutter(door - 11, 98, 22, 34); else px(door - 11, 98, 22, 34, '#1a1f2b');
+  px(door - 13, 94, 26, 4, '#2a2d36');
+  const tag = closed ? '임대 문의' : `곧 ${o.name}`, tw = closed ? 46 : 58, tx = clamp(x + w / 2 - tw / 2, x + 2, x + w - tw - 2);
+  px(tx, 120, tw, 11, closed ? '#f3eee0' : '#e2c04a');
+  text(tag, tx + tw / 2, 125.8, "600 8px 'IBM Plex Sans KR', sans-serif", '#1b1f2a');
+  if (!closed) scaffold(st, '공사 중');
+}
+/* 어둠을 덮은 뒤 다시 그리는 불빛: 간판, 창, 가격표, 광고판 */
+function glowStore(st, o, a) {
+  const { x, w } = st;
+  if (o.state && o.state !== 'open') return;
+  if (a > 0.02) {
+    ctx.globalAlpha = a;
+    px(x + 8, 60, w - 16, 18, o.sign);
+    text(o.name, x + w / 2, 69.5, "15px 'Do Hyeon', sans-serif", o.signText);
+    ctx.globalAlpha = a * clamp(0.45 + o.share * 0.8, 0.3, 1); panes(st, o);
+    ctx.globalAlpha = a * 0.16 * clamp(0.4 + o.share, 0.3, 1.2); px(x + 6, 132, w - 12, 12, o.glass);
+    ctx.globalAlpha = a; priceTag(st, o);
+    if (o.billboard) billboard(st, o);
+    ctx.globalAlpha = 1;
+  }
+  if (o.discount && blinkOn()) {
+    if (st.wide) { px(x + 18, 79, w - 36, 9, '#f2675f'); text(o.discount, x + w / 2, 83.8, "600 7.5px 'IBM Plex Sans KR', sans-serif", '#fff'); }
+    else { px(x + 4, 79, w - 8, 9, '#f2675f'); text(o.discountShort, x + w / 2, 83.8, "600 7px 'IBM Plex Sans KR', sans-serif", '#fff'); }
+  }
+}
+
+function drawBubble(say) {
+  const L = streetLayout(), idx = S.rivals.findIndex(r => r && r.id === say.who);
+  const st = L.rv[idx >= 0 ? idx : 0], rv = idx >= 0 ? S.rivals[idx] : rivalById(say.who);
+  if (!st || !rv) return;
+  const bw = st.wide ? st.w - 4 : 150, bx = clamp(st.x + st.w / 2 - bw / 2, 2, W - bw - 2), by = 1, pad = 3, av = 18, tail = st.x + st.w / 2;
+  ctx.font = "600 7.5px 'IBM Plex Sans KR', sans-serif";
+  const maxW = bw - av - pad * 3, words = say.text.split(' '), lines = [''];
+  for (const w of words) { const t = lines[lines.length - 1] ? lines[lines.length - 1] + ' ' + w : w; if (ctx.measureText(t).width > maxW && lines[lines.length - 1]) { if (lines.length === 2) { lines[1] += '…'; break; } lines.push(w); } else lines[lines.length - 1] = t; }
+  const bh = Math.max(av + pad * 2, lines.length * 9 + pad * 2 + 2);
+  px(bx, by, bw, bh, '#fffaf0'); px(bx, by + bh, bw, 1, 'rgba(0,0,0,.25)');
+  px(tail - 3, by + bh, 6, 3, '#fffaf0'); px(tail - 1, by + bh + 3, 2, 2, '#fffaf0');
+  px(bx, by, 2, bh, rv.colors.sign);
+  const img = rv.ceo.img ? imgOf(rv.ceo.img) : null; if (img && img.complete && img.naturalWidth) { ctx.imageSmoothingEnabled = false; ctx.drawImage(img, bx + pad, by + pad, av, av); }
+  lines.forEach((ln, i) => text(ln, bx + av + pad * 2, by + pad + 5 + i * 9 + (lines.length === 1 ? (av - 9) / 2 : 0), "600 7.5px 'IBM Plex Sans KR', sans-serif", '#17123a', 'left'));
+}
+function drawPerson(c) {
+  if (c.state === 'inside') return;
+  const x = Math.round(c.x), y = Math.round(c.y), step = Math.floor(c.ph) % 2;
+  px(x - 1, y - 11, 3, 3, '#f0c9a0');
+  px(x - 2, y - 8, 5, 5, c.shirt);
+  px(x - 1 + (step ? -1 : 0), y - 3, 1, 3, '#2b2f3a');
+  px(x + 1 + (step ? 1 : 0), y - 3, 1, 3, '#2b2f3a');
+  // 산 손님은 그 가게 색 봉투를 들고 나온다
+  if (c.buy && (c.state === 'exit' || c.state === 'leave')) { const bx = c.dir > 0 ? x + 3 : x - 5; px(bx, y - 6, 3, 4, storeColor(c.target)); px(bx + 1, y - 7, 1, 1, '#2b2f3a'); }
+}
+
+/* 하루 = 낮(앞 절반) + 밤(뒤 절반). 밝기는 사인 곡선으로 새벽·노을을 지나간다. */
+function daylight(f) { return clamp(0.5 + 0.95 * Math.sin(2 * Math.PI * f), 0, 1); }
+
+function draw() {
+  const ph = S ? S.phase : 2, [top, bot] = SKY[ph];
+  const f = S ? S.dayFrac : 0.25, dark = 1 - daylight(f);
+  const skyTop = mix(top, NIGHT[0], dark), skyBot = mix(bot, NIGHT[1], dark);
+  const g = ctx.createLinearGradient(0, 0, 0, 110); g.addColorStop(0, skyTop); g.addColorStop(1, skyBot);
+  ctx.fillStyle = g; ctx.fillRect(0, 0, W, 132);
+  if (dark > 0.25) { ctx.globalAlpha = (dark - 0.25) / 0.75 * (ph >= 3 ? 0.4 : 0.9); for (const s of STARS) px(s.x, s.y, 1, 1, '#e8ecff'); ctx.globalAlpha = 1; }
+  const arc = f < 0.5 ? f * 2 : (f - 0.5) * 2;
+  const sx = 18 + arc * (W - 36), sy = 60 - Math.sin(arc * Math.PI) * 46;
+  if (f < 0.5) {
+    px(sx - 5, sy - 5, 10, 10, ph >= 3 ? '#d6d9de' : '#fff1c4');
+    if (ph <= 2) { ctx.globalAlpha = .25; px(sx - 8, sy - 8, 16, 16, '#fff1c4'); ctx.globalAlpha = 1; }
+  } else {
+    const disc = (cx, cy, c) => [4, 8, 10, 10, 10, 10, 8, 4].forEach((w, i) => px(cx - w / 2, cy - 4 + i, w, 1, c));
+    ctx.globalAlpha = .18; px(sx - 9, sy - 8, 18, 16, '#eef1f8'); ctx.globalAlpha = 1;
+    disc(sx, sy, '#eef1f8'); disc(sx + 4, sy - 2, skyTop);
+  }
+  if (ph >= 3) { px(sx - 22, sy - 2, 30, 7, ph === 4 ? '#4c525d' : '#6c7582'); px(sx - 4, sy + 1, 26, 6, ph === 4 ? '#454a54' : '#636c79'); }
+  for (const s of skyline) {
+    px(s.x, 132 - s.h, s.w, s.h, '#2a3447');
+    for (let wy = 132 - s.h + 5; wy < 126; wy += 7) for (let wx = s.x + 3; wx < s.x + s.w - 3; wx += 6) if (((wx * 7 + wy * 13 + Math.floor(s.lit * 10)) % 5) === 0) px(wx, wy, 2, 3, 'rgba(255,214,140,.35)');
+  }
+  const me = S ? S.me : { price: 12000 }, share = S ? (S.lastShare ?? 0.5) : 0.5;
+  const pend = S ? S.pending : [], L = streetLayout(), nOpen = S ? openCount() : 2;
+  const oMe = { name: '캐피상회', wall: '#6e4b33', wallLine: 'rgba(0,0,0,.12)', trim: '#3d2a1c', sign: '#f0b44c', signText: '#2a1b08', signDark: '#2a1b08', glass: '#ffd98a', share: relShare(share, nOpen),
+    price: fmtWon(me.price), tagSide: 'right', scaffold: pend.some(p => p.who === 'me' && (p.kind === 'q' || p.kind === 'cost' || p.kind === 'remodel')), billboard: pend.some(p => p.who === 'me' && p.kind === 'mkt') };
+  const rivalsNow = S ? S.rivals : [null];
+  const oRvs = rivalsNow.map(rv => {
+    if (!rv) return { ...MAIN_COLORS, name: '뉴웨이브', signDark: '#17123a', share: 1 - share, price: fmtWon(12000), tagSide: 'left', state: 'open' };
+    if (rv.state !== 'open') return { state: rv.state, name: rv.name };
+    const c = rv.colors, pct30 = Math.round((1 - rv.mult) * 100);
+    return { ...c, name: rv.name, signDark: c.signText, share: relShare(rv.lastShare ?? 1 / nOpen, nOpen), state: 'open',
+      price: fmtWon(shownPrice(rv)) + (D().infoDelay ? '*' : ''), tagSide: 'left', scaffold: pend.some(p => p.who === rv.id && p.kind === 'q'), billboard: pend.some(p => p.who === rv.id && p.kind === 'mkt'),
+      discount: rv.attackLeft > 0 ? `${rv.label} · ${rv.attackLeft}일 남음` : null, discountShort: rv.attackLeft > 0 ? `할인${pct30}% · ${rv.attackLeft}일` : null };
+  });
+  drawStore(L.me, oMe);
+  oRvs.forEach((o, i) => { const st = L.rv[i]; if (!st) return; if (o.state === 'open') drawStore(st, o); else drawShut(st, o); });
+  for (const lx of L.lamps) { px(lx - 1, 92, 2, 40, '#59607a'); px(lx - 5, 88, 10, 5, '#59607a'); px(lx - 4, 93, 8, 2, '#8d8a7a'); }
+  px(0, 132, W, 18, '#3c414e'); for (let x = 0; x < W; x += 16) px(x, 132, 1, 18, 'rgba(0,0,0,.18)');
+  px(0, 150, W, 2, '#8a8f9c'); px(0, 152, W, 24, '#252932');
+  for (let x = 8; x < W; x += 32) px(x, 163, 14, 2, '#c8b878');
+  for (const c of VIS.cust) if (c.state === 'enter' || c.state === 'exit') drawPerson(c);
+  for (const c of VIS.cust) if (c.state === 'walk' || c.state === 'leave') drawPerson(c);
+  ctx.strokeStyle = 'rgba(190,205,225,.55)'; ctx.lineWidth = 1;
+  for (const r of VIS.rain) { ctx.beginPath(); ctx.moveTo(r.x, r.y); ctx.lineTo(r.x - 1.5, r.y + 5); ctx.stroke(); }
+  if (S && S.phase >= 3) { ctx.fillStyle = S.phase === 4 ? 'rgba(20,24,34,.22)' : 'rgba(20,24,34,.1)'; ctx.fillRect(0, 0, W, H); }
+  // 밤: 장면 전체를 어둡게 덮고 불빛만 다시 켠다
+  if (dark > 0.01) { ctx.fillStyle = `rgba(6,10,28,${(0.6 * dark).toFixed(3)})`; ctx.fillRect(0, 0, W, H); }
+  if (dark > 0.05) {
+    ctx.globalAlpha = dark * 0.85;
+    for (const s of skyline) for (let wy = 132 - s.h + 5; wy < 126; wy += 7) for (let wx = s.x + 3; wx < s.x + s.w - 3; wx += 6) if (((wx * 7 + wy * 13 + Math.floor(s.lit * 10)) % 3) === 0) px(wx, wy, 2, 3, '#ffd68c');
+    ctx.globalAlpha = 1;
+    for (const lx of L.lamps) {
+      const rg = ctx.createRadialGradient(lx, 96, 1, lx, 120, 40);
+      rg.addColorStop(0, `rgba(255,222,150,${(0.5 * dark).toFixed(3)})`); rg.addColorStop(1, 'rgba(255,222,150,0)');
+      ctx.fillStyle = rg; ctx.fillRect(lx - 42, 80, 84, 72);
+      ctx.globalAlpha = dark; px(lx - 4, 93, 8, 2, '#ffe6a8'); ctx.globalAlpha = 1;
+    }
+  }
+  glowStore(L.me, oMe, dark); oRvs.forEach((o, i) => { if (L.rv[i]) glowStore(L.rv[i], o, dark); });
+  if (S && S.say && Date.now() - S.say.t < 4500) drawBubble(S.say);
+  for (const p of VIS.pops) { ctx.globalAlpha = clamp(p.life / 0.7, 0, 1); text(p.text || (p.me ? '+₩' : '•'), p.x, p.y, "600 8px 'IBM Plex Sans KR', sans-serif", p.color || (p.me ? '#f0b44c' : '#a495ff')); ctx.globalAlpha = 1; }
+}
+
+/* ---------- 화면 갱신 ---------- */
+const tickerEl = $('#ticker');
+hooks.news = () => {
+  const items = S.log.slice(-3).reverse();
+  tickerEl.innerHTML = '';
+  for (const it of items) {
+    const div = document.createElement('div'); div.className = 'k-' + it.kind;
+    const a = document.createElement('span'); a.textContent = dateLabel(it.g);
+    const b = document.createElement('span'); b.textContent = it.text;
+    div.append(a, b); tickerEl.append(div);
+  }
+};
+function toast(msg, cls) {
+  const box = $('#toast'), d = document.createElement('div'); d.textContent = msg; if (cls) d.className = cls;
+  box.append(d); setTimeout(() => d.remove(), 3600);
+  while (box.children.length > 3) box.firstChild.remove();
+}
+const TIPS = {
+  attack: '경쟁사 공세가 시작되면 자동으로 1배속이 된다.',
+  phase: '경기 국면은 월말에 바뀐다. 국면마다 수요와 손님의 가격 민감도가 다르다.',
+  loan: '대출 이자는 월말에 낸다. 신용등급이 대출 한도를 정한다.',
+  emerg: '긴급 운전자금은 월 2.5%다. 이자가 쌓이면 순자산이 파산선(−2,000만)에 빨리 가까워진다.',
+};
+function store(key, val) { try { if (val === undefined) return JSON.parse(localStorage.getItem(key) || 'null'); localStorage.setItem(key, JSON.stringify(val)); } catch (e) { return null; } }
+hooks.toast = msg => toast(msg);
+hooks.tip = key => { const seen = store('capi.tips') || {}; if (seen[key]) return; seen[key] = 1; store('capi.tips', seen); toast(TIPS[key], 'tip'); };
+hooks.slow = (msg) => { if (speed > 1) { speed = 1; syncSpeed(); toast(msg || '경쟁사 공세: 1배속으로 감속했다.'); } };
+function kv(box, pairs) {
+  box.innerHTML = '';
+  for (const [k, v, cls] of pairs) { const a = document.createElement('span'); a.textContent = k; const b = document.createElement('span'); b.textContent = v; if (cls) b.className = cls; box.append(a, b); }
+}
+hooks.banner = row => {
+  const prev = S.months[row.m - 2];
+  el('stTitle').textContent = `${row.m}월 결산`;
+  const pc = el('stPhase');
+  pc.textContent = row.next !== row.phase ? `다음 달 경기: ${PHASES[row.phase].name} → ${PHASES[row.next].name}` : `다음 달 경기: ${PHASES[row.next].name} 유지`;
+  pc.className = 'chip ph-' + row.next;
+  kv(el('stPL'), [
+    ['매출', fmtM(row.rev)], ['원가(변동비)', '−' + fmtM(row.var)], ['고정비', '−' + fmtM(row.fixed)], ['이자', man(row.interest) ? '−' + fmtM(row.interest) : '0만'], ...(row.deposit ? [['예금 이자 (무차입 계약)', '+' + fmtM(row.deposit), 'pos']] : []),
+    ['영업이익', fmtS(row.op), row.op >= 0 ? 'pos' : 'neg'], ['투자·기타 지출', row.invest ? '−' + fmtM(row.invest) : '0만'],
+  ]);
+  kv(el('stState'), [
+    ['월말 현금', fmtM(row.cash)], ['순자산', fmtM(row.capital), row.capital < 0 ? 'neg' : ''],
+    ['점유율', pct(row.share) + (prev ? ` (지난달 ${pct(prev.share)})` : '') + (row.n > 2.05 ? ` · 공정 몫 ${pct(1 / row.n)}` : '')],
+    ['거리의 가게', `${Math.round(row.n)}곳 · 경쟁 ${row.tier}단계`],
+    ['파산선까지 여유', fmtM(row.margin) + (prev ? ` (지난달 ${fmtM(prev.margin)})` : ''), row.margin < 10000000 ? 'neg' : row.margin < 25000000 ? '' : 'pos'],
+    ['신용등급', CREDIT[S.me.credit].g],
+  ]);
+  kv(el('stCust'), [
+    ['거리 방문자', `${Math.round(row.visitors).toLocaleString('ko-KR')}명` + (prev ? ` (지난달 ${Math.round(prev.visitors).toLocaleString('ko-KR')})` : '')],
+    ['구매율', row.visitors ? pct(row.buyers / row.visitors) + (prev && prev.visitors ? ` (지난달 ${pct(prev.buyers / prev.visitors)})` : '') : '-'],
+    ['1인당 구매량', row.buyers ? `${(row.units / row.buyers).toFixed(2)}개` : '-'],
+    ['내 가게 방문 → 구매', `${Math.round(row.meVisit).toLocaleString('ko-KR')}명 → ${Math.round(row.meBuy).toLocaleString('ko-KR')}명`],
+  ]);
+  renderSegs(el('stSeg'), row.segMix, row.segShare, prev && prev.segShare);
+  renderContract(el('stContract'), false);
+  el('stContract').hidden = S.cfg.contract === 'none';
+  const log = el('stLog'); log.innerHTML = '';
+  const from = (row.m - 1) * DPM, to = row.m * DPM;
+  for (const it of S.log.filter(x => x.g >= from && x.g <= to).reverse()) { const d = document.createElement('div'); d.className = 'k-' + it.kind; const a = document.createElement('span'); a.textContent = dateLabel(Math.min(it.g, to - 1)); const b = document.createElement('span'); b.textContent = it.text; d.append(a, b); log.append(d); }
+  if (!log.children.length) log.textContent = '특별한 일이 없었다.';
+  lastSettleRow = row; resetAi('stAiBtn', 'stAi', '✨ 조언자에게 AI 조언 듣기');
+  pauses.add('settle');
+  el('settleModal').hidden = false;
+  el('stOk').focus({ preventScroll: true });
+};
+// 손님 유형표: 유형 · 거리 비중 · 내 점유율(막대) · 숫자
+function renderSegs(box, mix, share, prevShare) {
+  let h = '<span class="h">유형</span><span class="h"></span><span class="h">거리 비중</span><span class="h">내 점유율</span>';
+  for (const sg of SEGS) {
+    const v = share[sg.key] || 0, d = prevShare ? Math.round((v - (prevShare[sg.key] || 0)) * 100) : null;
+    h += `<span title="${sg.desc}"><i style="background:${sg.color}"></i>${sg.name}</span><span class="seg-bar"><b style="width:${Math.round(v * 100)}%"></b></span><span class="num">${pct(mix[sg.key] || 0)}</span><span class="num">${pct(v)}${d ? `<small style="color:${d > 0 ? 'var(--good)' : 'var(--bad)'}"> ${d > 0 ? '+' : ''}${d}</small>` : ''}</span>`;
+  }
+  if (box.dataset.h !== h) { box.innerHTML = h; box.dataset.h = h; }
+}
+function closeSettle() { el('settleModal').hidden = true; pauses.delete('settle'); }
+hooks.event = () => {
+  const modal = $('#eventModal');
+  if (!S.event) { modal.hidden = true; pauses.delete('event'); return; }
+  const ev = PEVENTS[S.event.key];
+  $('#evDate').textContent = `${dateLabel(S.event.g)} · 결정 필요`;
+  $('#evTitle').textContent = ev.title; $('#evBody').textContent = ev.body;
+  const timed = S.event.ticksLeft != null;
+  $('#evTimerWrap').hidden = !timed; $('#evTimerNote').hidden = !timed;
+  const box = $('#evOpts'); box.innerHTML = '';
+  ev.options.forEach((o, i) => {
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'opt'; b.id = 'evopt' + i;
+    const t = document.createElement('b'); t.textContent = o.label; const n = document.createElement('small'); n.textContent = o.note + (!canPay(o) ? ' · 현금 부족' : '');
+    b.append(t, n); b.disabled = !canPay(o);
+    b.addEventListener('click', () => { if (locked()) return toast('정지 중에는 고를 수 없다. 시간을 다시 흐르게 하자.'); resolveEvent(i, false); });
+    box.append(b);
+  });
+  modal.hidden = false;
+  if (!timed) pauses.add('event');
+};
+hooks.end = () => { hooks.sfx(S.ended === 'clear' ? 'clear' : 'bankrupt'); clearSave(); pauses.add('end'); closeSettle(); showReport(); };
+hooks.day = autosave;
+window.addEventListener('pagehide', autosave);
+document.addEventListener('visibilitychange', () => { if (document.hidden) autosave(); });
+
+const el = id => document.getElementById(id);
+let hudT = 0;
+function updateHUD() {
+  if (!S) return;
+  const me = S.me, d = D();
+  const gShown = Math.min(S.g, MONTHS * DPM - 1);
+  el('dateLabel').textContent = dateLabel(gShown);
+  const pc = el('phaseChip'); pc.textContent = PHASES[S.phase].name; pc.className = 'chip ph-' + S.phase;
+  el('dayFill').style.width = (S.dayFrac * 100).toFixed(1) + '%';
+  const night = S.dayFrac >= 0.5, dn = el('dnChip'); dn.textContent = night ? '밤' : '낮'; dn.className = 'dn ' + (night ? 'night' : 'day');
+  const left = DPM - (S.g % DPM);
+  el('monthLeft').textContent = S.ended ? '영업 종료' : `월말까지 ${left - S.dayFrac < 1 ? '1일 미만' : Math.ceil(left - S.dayFrac) + '일'}`;
+  el('cash').textContent = fmtM(me.cash);
+  const capital = me.cash - me.debt - me.emerg;
+  el('capital').textContent = fmtM(capital); el('capital').className = 'val' + (capital < 0 ? ' neg' : '');
+  el('debt').textContent = fmtM(me.debt + me.emerg) + (me.emerg > 0 ? ` (긴급 ${fmtM(me.emerg)})` : '');
+  el('credit').textContent = `${CREDIT[me.credit].g} · 한도 ${fmtM(creditLimit())}`;
+  const line = bankruptLine(), marginNow = capital - line;
+  const er = el('erosion'); er.textContent = `파산선 ${fmtM(line)}`; er.className = 'pill' + (marginNow < 10000000 ? ' bad' : marginNow < 25000000 ? ' warn' : '');
+  const pm = projectedMonth();
+  el('mRev').textContent = fmtM(pm.rev); el('mGross').textContent = fmtM(pm.gross);
+  el('mFixed').textContent = fmtM(fixedCost() + pm.intr);
+  el('mOp').textContent = fmtS(pm.opEst); el('mOp').className = 'val ' + (pm.opEst >= 0 ? 'pos' : 'neg');
+  el('shareNow').textContent = pct(S.lastShare ?? 0.5);
+  // 파산까지 여유: 순자산이 파산선에서 얼마나 떨어져 있나
+  const emergNow = S.mon.emerg || (me.cash + (pm.opEst - pm.gross) < 0);
+  const capEnd = capital + (pm.opEst - pm.gross), full = S.startCash - line;
+  el('health').textContent = fmtM(marginNow); el('health').className = 'val' + (marginNow < 10000000 ? ' neg' : '');
+  const hb = el('healthBar'), hv = clamp(marginNow / full, 0, 1); hb.style.width = (hv * 100).toFixed(1) + '%'; hb.style.background = hv < 0.25 ? 'var(--bad)' : hv < 0.5 ? 'var(--warn)' : 'var(--good)';
+  el('healthNote').textContent = `월말 순자산이 ${fmtM(line)} 아래면 파산 · 이대로면 월말 순자산 약 ${fmtM(capEnd)}` + (capEnd < line ? ' — 위험!' : '') + (emergNow ? ' · 긴급 차입 예상' : '');
+  // 이번 달 손님 흐름
+  const mm = S.mon;
+  el('custFlow').textContent = mm.visitors ? `화면 1명 = 손님 ${Math.round(S.groupSize || UPC)}명 · 거리 방문 ${Math.round(mm.visitors).toLocaleString('ko-KR')}명 · 구매율 ${pct(mm.buyers / mm.visitors)} · 1인당 ${(mm.units / Math.max(1, mm.buyers)).toFixed(2)}개 · 내 가게 ${Math.round(mm.meVisit).toLocaleString('ko-KR')}명 방문 → ${Math.round(mm.meBuy).toLocaleString('ko-KR')}명 구매` : '아직 손님이 없다.';
+  const mixNow = segMix();
+  renderSegs(el('segTable'), Object.fromEntries(SEGS.map((sg, k) => [sg.key, mixNow[k]])), Object.fromEntries(SEGS.map(sg => [sg.key, mm.seg[sg.key].all > 0 ? mm.seg[sg.key].me / mm.seg[sg.key].all : 0])));
+  // 경쟁사 비교표: 내 가게 + 거리의 경쟁사들
+  const n = openCount(), vs = el('vsTable');
+  const cols = [{ name: '내 가게', color: 'var(--me)', p: me.price.toLocaleString('ko-KR'), q: me.Q.toFixed(1), b: Math.round(me.B), sh: pct(S.lastShare ?? 0.5) }]
+    .concat(S.rivals.map(r => r.state === 'open'
+      ? { name: r.name, color: r.colors.sign, p: shownPrice(r).toLocaleString('ko-KR') + (d.infoDelay ? '*' : ''), q: r.Q.toFixed(1), b: Math.round(r.B), sh: pct(r.lastShare ?? 1 / n) }
+      : { name: r.name, color: 'var(--muted)', p: r.state === 'closed' ? '폐업' : '준비 중', q: '-', b: '-', sh: '-' }));
+  vs.style.gridTemplateColumns = `auto repeat(${cols.length}, minmax(0,1fr))`;
+  let vh = '<span class="h"></span>' + cols.map(c => `<span class="h" style="color:${c.color}">${c.name}</span>`).join('');
+  for (const [lbl, k] of [['가격', 'p'], ['품질', 'q'], ['브랜드', 'b'], ['점유율', 'sh']]) vh += `<span class="h">${lbl}</span>` + cols.map(c => `<span class="num" style="color:${c.color}">${c[k]}</span>`).join('');
+  if (vs.dataset.h !== vh) { vs.innerHTML = vh; vs.dataset.h = vh; }
+  const lc = el('lvChip'); lc.textContent = `경쟁 ${S.tier}단계 · 가게 ${n}곳`;
+  // 대표 카드: 방금 말한 경쟁사 대표(없으면 뉴웨이브)
+  const spk = (S.say && rivalById(S.say.who)) || S.main, ceo = spk.ceo;
+  if (ceo.img && el('rvImg').getAttribute('src') !== ceo.img) el('rvImg').setAttribute('src', ceo.img);
+  el('rvImg').style.borderColor = spk.colors.sign;
+  el('rvName').textContent = `${spk.name} 대표 ${ceo.name} · ${ceo.tag}`; el('rvName').style.color = spk.colors.sign;
+  el('rvQuote').textContent = S.say ? `“${S.say.text}”` : '';
+  const stLines = S.rivals.map(r => r.state === 'coming' ? `${r.name}: 개업 준비 중 · ${r.openAt - S.g}일 뒤 개업` : r.state === 'closed' ? `${r.name}: 폐업` :
+    r.attackLeft > 0 ? `${r.name}: '${r.label}' 공세 중 · ${r.attackLeft}일 남음` : r.retrench ? `${r.name}: 자금난, 공세 중단` : `${r.name}: 관망 중`);
+  const stHtml = stLines.map(t => `<div>${t}</div>`).join('') + (d.infoDelay ? '<div>*경쟁사 가격은 하루 늦게 보인다</div>' : '');
+  if (el('rvState').dataset.h !== stHtml) { el('rvState').innerHTML = stHtml; el('rvState').dataset.h = stHtml; }
+  const pend = el('pending'); pend.innerHTML = '';
+  for (const p of S.pending) {
+    const r = document.createElement('div'); r.className = 'row';
+    const rv = p.who === 'me' ? null : rivalById(p.who);
+    const a = document.createElement('span'); a.textContent = p.who === 'me' ? '내 ' + INV[p.kind].label : `${rv ? rv.name : '경쟁사'} ${p.kind === 'q' ? '품질 개선' : '마케팅 캠페인'}`; a.style.color = p.who === 'me' ? 'var(--me)' : rv ? rv.colors.sign : 'var(--rival)';
+    const b = document.createElement('span'); b.className = 'num'; b.textContent = `${p.at - S.g}일 뒤`;
+    r.append(a, b); pend.append(r);
+  }
+  for (const e of S.effects) { const r = document.createElement('div'); r.className = 'row'; const a = document.createElement('span'); a.textContent = e.label; a.style.color = (e.demand ?? 1) < 1 || (e.cost ?? 1) > 1 || (e.rate ?? 0) > 0 ? 'var(--bad)' : 'var(--good)'; const b = document.createElement('span'); b.className = 'num'; b.textContent = `${e.until - S.g}일 남음`; r.append(a, b); pend.append(r); }
+  if (me.costMod < 1) { const r = document.createElement('div'); r.className = 'row'; r.innerHTML = `<span style="color:var(--good)">원가 절감 · 개당 원가 −${Math.round((1 - me.costMod) * 100)}%</span><span class="num">영구</span>`; pend.append(r); }
+  if (me.storeMod > 1) { const r = document.createElement('div'); r.className = 'row'; r.innerHTML = `<span style="color:var(--good)">리모델링 ${me.remodels}회 · 가게 매력 +${Math.round((me.storeMod - 1) * 100)}%</span><span class="num">영구</span>`; pend.append(r); }
+  if (me.memberUntil > S.g) { const r = document.createElement('div'); r.className = 'row'; r.innerHTML = `<span style="color:var(--good)">단골 멤버십 · 브랜드 유지</span><span class="num">${me.memberUntil - S.g}일 남음</span>`; pend.append(r); }
+  if (me.supplier !== 1) { const r = document.createElement('div'); r.className = 'row'; r.innerHTML = `<span>원가 ${me.supplier > 1 ? '+8%' : '−5%'}</span><span class="num">${me.supplierUntil - S.g}일 남음</span>`; pend.append(r); }
+  // spark
+  const days = S.days.slice(-30), sp = el('spark');
+  if (days.length > 1) {
+    const pts = days.map((x, i) => `${(i / (days.length - 1) * 280).toFixed(1)},${(44 - x.share * 42).toFixed(1)}`).join(' ');
+    sp.innerHTML = `<line x1="0" x2="280" y1="23" y2="23" stroke="var(--line)" stroke-dasharray="3 3"/><polyline points="${pts}" fill="none" stroke="var(--me)" stroke-width="2" vector-effect="non-scaling-stroke"/>`;
+  } else sp.innerHTML = `<line x1="0" x2="280" y1="23" y2="23" stroke="var(--line)" stroke-dasharray="3 3"/>`;
+  // price card
+  el('price').value = me.price;
+  el('priceBig').textContent = fmtWon(me.price);
+  const c = unitCost(me.Q - me.freeQ) * me.supplier * me.costMod * (me.locked ? effMul('cost', e => e.key !== 'rawUp' && e.key !== 'fxUp') : effMul('cost'));
+  el('priceSub').textContent = `원가 ${fmtWon(c)} · 마진 ${pct((me.price - c) / me.price)}`;
+  for (const [k, it] of Object.entries(INV)) {
+    const ip = S.pending.find(p => p.who === 'me' && p.kind === k), bl = it.block && it.block(me);
+    el('inv-' + k + '-note').textContent = ip ? `진행 중 · ${ip.at - S.g}일 뒤 효과` : bl ? bl : `${it.effect} · ${invDelay(k)}일 뒤` + (it.extra && !it.half ? ` · ${it.extra}` : '');
+    el(INV_BTN[k]).disabled = !!ip || !!bl;
+    const ic = invCost(k); el('inv-' + k + '-label').textContent = `${it.label} · ${fmtM(ic)}` + (ic < it.cost ? ' (불황 할인)' : '');
+  }
+  el('loanNote').textContent = `신용 ${CREDIT[me.credit].g} · 대출 ${fmtM(me.debt)}/${fmtM(creditLimit())} · 월 ${((0.01 + d.rateAdd / 12) * 100).toFixed(2)}%`;
+  el('repayNote').textContent = me.emerg > 0 ? `긴급 운전자금 ${fmtM(me.emerg)}부터 갚는다` : `남은 대출 ${fmtM(me.debt)}`;
+  el('lockveil').hidden = !(locked() && !S.ended && !pauses.has('start'));
+  // advisor
+  el('advName').textContent = `${ADVISORS[S.cfg.adv].name} · ${ADVISORS[S.cfg.adv].role}`;
+  el('advInfo').textContent = advisorInfo();
+  renderContract(el('contractBox'), true);
+  const veil = el('veil');
+  veil.hidden = !(pauses.has('user') || pauses.has('hidden')) || S.ended;
+  el('veilNote').textContent = d.pauseDecide ? 'Space 또는 정지 버튼으로 재개 · 정지 중에도 결정할 수 있다' : 'Space 또는 정지 버튼으로 재개 · 이 난도에서는 정지 중 열람만 가능';
+  el('btnPause').textContent = pauses.has('user') ? '재개' : '정지';
+}
+
+function advisorInfo() {
+  const band = r => r.cash > 40000000 ? '넉넉' : r.cash > 15000000 ? '보통' : r.cash > 0 ? '빠듯' : '적자 누적';
+  return openRivals().map(r => { const rp = priceOf(r), c = unitCost(r.Q) * r.costMod; return `${r.name} 원가 ${fmtWon(c)} · 이익률 ${pct((rp - c) / rp)} · 자금 ${band(r)}`; }).join(' / ') + '.';
+}
+function contractState() {
+  const c = S.cfg.contract, me = S.me, C = CONTRACTS[c];
+  const st = { name: C.name, goal: C.goal, fail: C.fail, status: 'ok', statusText: '유지 중', detail: '', meter: null, bars: null };
+  if (c === 'nodebt') {
+    if (me.everBorrowed) Object.assign(st, { status: 'fail', statusText: '실패', detail: `${dateLabel(S.borrowedAt ?? S.g)}에 차입이 생겼다.` });
+    else {
+      const pm = projectedMonth(), risk = !S.ended && me.cash + (pm.opEst - pm.gross) < 0;
+      Object.assign(st, { status: risk ? 'risk' : 'ok', statusText: risk ? '위험' : '유지 중',
+        detail: risk ? '이대로면 월말 현금이 모자라 긴급 차입이 생긴다.' : `차입 0회 · ${S.months.length}/12개월 통과`, meter: { v: S.months.length / MONTHS } });
+    }
+  } else if (c === 'premium') {
+    const n = S.months.length * DPM * TICKS + S.mon.ticks;
+    const a = n ? (S.months.reduce((x, r) => x + r.price * DPM * TICKS, 0) + S.mon.priceSum) / n : S.me.price;
+    const b = n ? (S.months.reduce((x, r) => x + r.rp * DPM * TICKS, 0) + S.mon.rpSum) / n : rivalPrice();
+    const diff = Math.round(a - b);
+    Object.assign(st, { status: diff > 0 ? 'ok' : 'risk', statusText: diff > 0 ? '유지 중' : '미달',
+      detail: diff > 0 ? `내 평균가가 ${diff.toLocaleString('ko-KR')}원 높다.` : `내 평균가가 ${Math.abs(diff).toLocaleString('ko-KR')}원 ${diff === 0 ? '같다' : '낮다'}. 연말까지 올려야 한다.`, bars: { a, b } });
+  } else if (c === 'expand') {
+    const dd = S.days.filter(x => x.phase >= 3);
+    if (!dd.length) Object.assign(st, { status: 'wait', statusText: '대기', detail: '아직 위축·불황이 오지 않았다. 오면 그날부터 점유율을 잰다.', meter: { v: 0, mark: 0.5 } });
+    else { const v = avg(dd.map(x => x.rel)); Object.assign(st, { status: v >= 0.5 ? 'ok' : 'risk', statusText: v >= 0.5 ? '달성 중' : '미달', detail: `위축·불황 ${dd.length}일 평균 점유율 ${pct(avg(dd.map(x => x.share)))} (공정 몫 기준 ${pct(v)}) / 목표 50%`, meter: { v, mark: 0.5 } }); }
+  }
+  if (S.ended && c !== 'none') { const ok = evaluate().contractOk; st.status = ok ? 'ok' : 'fail'; st.statusText = ok ? '성공' : '실패'; }
+  return st;
+}
+// 지금 적용 중인 계약 효과 한 줄
+function contractNow() {
+  const c = S.cfg.contract, me = S.me;
+  if (c === 'nodebt') return contractAlive() ? `적용 중: 예금 이자 월 0.3% (지금 현금이면 월 +${fmtM(Math.max(0, me.cash) * 0.003)})` : '계약이 깨져 예금 이자가 끊겼다.';
+  if (c === 'premium') { const rp = rivalPrice(); return me.price < rp ? `주의: 오늘 경쟁사 평균가 ${fmtWon(rp)}보다 싸게 팔고 있다 → 하루 브랜드 −0.4` : `적용 중: 품질형·유행형 +8% · 알뜰형 −10% · 오늘 경쟁사 평균가 ${fmtWon(rp)} 이상이라 이미지 유지`; }
+  if (c === 'expand') return inRecession() ? '지금 위축·불황: 투자 20% 할인 · 알뜰형·단골 +10%' : S.phase <= 1 ? '지금 호황·성장: 고정비 +10% (990만)' : '지금 평시: 추가 효과 없음 · 대출 한도 +1,000만';
+  return '';
+}
+function renderContract(box, compact) {
+  box.innerHTML = '';
+  if (S.cfg.contract === 'none') { box.innerHTML = '<div class="note">계약 없이 시작했다. 생존과 최종 등급만 본다.</div>'; return; }
+  const st = contractState();
+  const wrap = document.createElement('div'); wrap.className = 'ct';
+  const head = document.createElement('div'); head.className = 'ct-head';
+  const nm = document.createElement('b'); nm.textContent = st.name;
+  const pill = document.createElement('span'); pill.className = 'pill ' + ({ ok: 'good', risk: 'warn', fail: 'bad', wait: '' })[st.status]; pill.textContent = st.statusText;
+  head.append(nm, pill); wrap.append(head);
+  const goal = document.createElement('div'); goal.className = 'ct-goal'; goal.textContent = '목표: ' + st.goal; wrap.append(goal);
+  if (st.meter) {
+    const m = document.createElement('div'); m.className = 'ct-meter';
+    const i = document.createElement('i'); i.style.width = (clamp(st.meter.v, 0, 1) * 100) + '%'; i.style.background = st.status === 'risk' ? 'var(--warn)' : st.status === 'fail' ? 'var(--bad)' : 'var(--good)';
+    m.append(i);
+    if (st.meter.mark != null) { const u = document.createElement('u'); u.style.left = `calc(${st.meter.mark * 100}% - 1px)`; m.append(u); }
+    wrap.append(m);
+  }
+  if (st.bars) {
+    const g = document.createElement('div'); g.className = 'ct-bars';
+    const mx = Math.max(st.bars.a, st.bars.b) * 1.05;
+    [['내 가게', st.bars.a, 'var(--me)'], ['경쟁사', st.bars.b, 'var(--rival)']].forEach(([l, v, c]) => {
+      const a = document.createElement('span'); a.textContent = l; a.style.color = c;
+      const bar = document.createElement('div'); bar.style.background = 'var(--panel)'; const fill = document.createElement('div'); fill.style.width = (v / mx * 100) + '%'; fill.style.background = c; bar.append(fill);
+      const n = document.createElement('span'); n.className = 'num'; n.textContent = Math.round(v).toLocaleString('ko-KR') + '원';
+      g.append(a, bar, n);
+    });
+    wrap.append(g);
+  }
+  const det = document.createElement('div'); det.className = 'ct-detail'; det.textContent = st.detail; wrap.append(det);
+  const now = contractNow(); if (now && !S.ended) { const nw = document.createElement('div'); nw.className = 'ct-now'; nw.textContent = now; wrap.append(nw); }
+  const foot = document.createElement('div'); foot.className = 'note'; foot.textContent = compact ? '성공하면 최종 등급 한 단계 상승' : `실패 조건: ${st.fail} 성공하면 최종 등급이 한 단계 오른다.`; wrap.append(foot);
+  box.append(wrap);
+}
+
+/* ---------- 조작 ---------- */
+function act(fn) { if (!S || S.ended) return; if (locked()) return toast('이 난도에서는 정지 중에 결정할 수 없다.'); const err = fn(); if (err) toast(err); updateHUD(); }
+el('price').addEventListener('input', e => act(() => setPrice(+e.target.value, false)));
+el('price').addEventListener('change', e => act(() => setPrice(+e.target.value, true)));
+document.querySelectorAll('[data-dp]').forEach(b => b.addEventListener('click', () => act(() => setPrice(S.me.price + +b.dataset.dp, true))));
+// 투자 버튼 (품질·마케팅 + 추가 투자 4종)
+const INV_BTN = {};
+for (const [k, it] of Object.entries(INV)) {
+  const id = k === 'q' ? 'btnQ' : k === 'mkt' ? 'btnM' : 'btnInv-' + k; INV_BTN[k] = id;
+  const b = document.createElement('button'); b.className = 'btn'; b.type = 'button'; b.id = id;
+  const t = document.createElement('span'); t.id = 'inv-' + k + '-label'; t.textContent = `${it.label} · ${fmtM(it.cost)}`;
+  const n = document.createElement('small'); n.id = 'inv-' + k + '-note'; n.textContent = it.effect;
+  b.append(t, n); b.addEventListener('click', () => act(() => invest(k)));
+  el('invGrid').append(b);
+}
+let loanArmed = 0, loanTimer = null;
+el('btnLoan').addEventListener('click', () => {
+  if (S && S.cfg.contract === 'nodebt' && !S.me.everBorrowed && !S.ended && Date.now() > loanArmed) {
+    loanArmed = Date.now() + 3000;
+    el('loanLabel').textContent = '한 번 더 누르면 대출 · 무차입 계약 실패';
+    clearTimeout(loanTimer); loanTimer = setTimeout(() => { el('loanLabel').textContent = '대출 1,000만'; }, 3000);
+    return;
+  }
+  loanArmed = 0; el('loanLabel').textContent = '대출 1,000만';
+  act(borrow);
+});
+el('btnRepay').addEventListener('click', () => act(repay));
+function togglePause() { if (!S || S.ended) return; if (pauses.has('user') || pauses.has('hidden')) { pauses.delete('user'); pauses.delete('hidden'); } else pauses.add('user'); updateHUD(); }
+el('btnPause').addEventListener('click', togglePause);
+function syncSpeed() {
+  const allowed = S ? D().speeds : [1, 2, 4];
+  if (!allowed.includes(speed)) speed = 1;
+  document.querySelectorAll('[data-speed]').forEach(b => { const v = +b.dataset.speed; b.disabled = !allowed.includes(v); b.setAttribute('aria-pressed', String(v === speed)); });
+}
+document.querySelectorAll('[data-speed]').forEach(b => b.addEventListener('click', () => { speed = +b.dataset.speed; syncSpeed(); }));
+document.addEventListener('visibilitychange', () => { if (document.hidden && S && !S.ended && !pauses.has('start')) { pauses.add('hidden'); updateHUD(); } });
+document.addEventListener('keydown', e => {
+  if (e.target.tagName === 'INPUT' && e.target.type !== 'range') return;
+  if (!el('startScreen').hidden || !el('guide').hidden || frontOpen()) return;
+  if (!el('settleModal').hidden) {
+    if (!el('ledger').hidden) { if (e.key === 'l' || e.key === 'L' || e.key === 'Escape') closeLedger(); return; }
+    if (e.code === 'Space' || e.key === 'Enter') { e.preventDefault(); closeSettle(); }
+    else if (e.key === 'l' || e.key === 'L') { renderLedger(); el('autoPauseWrap').hidden = true; el('ledger').hidden = false; }
+    return;
+  }
+  if (e.code === 'Space') { e.preventDefault(); togglePause(); }
+  else if (e.key === '1' || e.key === '2' || e.key === '3') { const v = [1, 2, 4][+e.key - 1]; if (S && D().speeds.includes(v)) { speed = v; syncSpeed(); } }
+  else if (e.key === 'l' || e.key === 'L') { el('ledger').hidden ? openLedger() : closeLedger(); }
+  else if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && e.target.type !== 'range') { e.preventDefault(); act(() => setPrice(S.me.price + (e.key === 'ArrowLeft' ? -100 : 100), true)); }
+});
+
+/* ---------- 장부 ---------- */
+function openLedger() {
+  if (!S) return;
+  const autoOK = D().pauseDecide;
+  el('autoPauseWrap').hidden = !autoOK;
+  if (autoOK && el('autoPause').checked && !S.ended) pauses.add('ledger');
+  renderLedger(); el('ledger').hidden = false;
+}
+function closeLedger() { el('ledger').hidden = true; pauses.delete('ledger'); }
+el('btnLedger').addEventListener('click', openLedger);
+el('stOk').addEventListener('click', closeSettle);
+el('stLedger').addEventListener('click', () => { renderLedger(); el('autoPauseWrap').hidden = true; el('ledger').hidden = false; });
+el('ledgerClose').addEventListener('click', closeLedger);
+function renderLedger() {
+  const t = el('ledgerTable');
+  const head = ['월', '경기', '매출', '변동비', '고정비', '투자·지출', '이자', '영업이익', '이익률', '월말 현금', '순자산', '점유율', '가게', '내 평균가', '경쟁사 평균가', '파산선까지'];
+  const rows = S.months.map(r => [`${r.m}월`, PHASES[r.phase].name, fmtM(r.rev), fmtM(r.var), fmtM(r.fixed), fmtM(r.invest), fmtM(r.interest), fmtS(r.op), r.rev ? pct(r.op / r.rev) : '-', fmtM(r.cash), fmtM(r.capital), pct(r.share), `${Math.round(r.n)}곳`, fmtWon(r.price), fmtWon(r.rp), fmtM(r.margin)]);
+  if (!S.ended && S.mon.ticks) {
+    const m = S.mon; rows.push([`${S.months.length + 1}월 (진행)`, PHASES[S.phase].name, fmtM(m.rev), fmtM(m.var), '월말', fmtM(m.invest), '월말', '-', '-', fmtM(S.me.cash), fmtM(S.me.cash - S.me.debt - S.me.emerg), pct(m.shareSum / m.ticks), `${openCount()}곳`, fmtWon(m.priceSum / m.ticks), fmtWon(m.rpSum / m.ticks), fmtM(S.me.cash - S.me.debt - S.me.emerg - bankruptLine())]);
+  }
+  let html = '<thead><tr>' + head.map(h => `<th>${h}</th>`).join('') + '</tr></thead><tbody>';
+  for (const r of rows) html += '<tr>' + r.map((c, i) => `<td class="${(i === 7 || i === 10) && String(c).startsWith('−') ? 'neg' : i === 7 && String(c).startsWith('+') ? 'pos' : ''}">${c}</td>`).join('') + '</tr>';
+  if (!rows.length) html += `<tr><td colspan="${head.length}" style="text-align:left;font-family:var(--body)">첫 달 정산 전이다. 월말이 지나면 한 줄씩 쌓인다.</td></tr>`;
+  t.innerHTML = html + '</tbody>';
+  const log = el('ledgerLog'); log.innerHTML = '';
+  for (const it of [...S.log].reverse()) { const d = document.createElement('div'); d.className = 'k-' + it.kind; const a = document.createElement('span'); a.textContent = dateLabel(it.g); const b = document.createElement('span'); b.textContent = it.text; d.append(a, b); log.append(d); }
+}
+
+/* ---------- AI 조언 (서버 /api/advisor → OpenAI) ---------- */
+async function askAdvisor(kind, data) {
+  const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), 25000);
+  try {
+    const res = await fetch('/api/advisor', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ kind, advisor: S.cfg.adv, data }), signal: ctrl.signal });
+    const body = await res.json().catch(() => ({}));
+    if (!res.ok || !body.text) throw new Error(body.error || `HTTP ${res.status}`);
+    return body.text;
+  } finally { clearTimeout(timer); }
+}
+function monthPayload(row) {
+  const from = (row.m - 1) * DPM, to = row.m * DPM;
+  return {
+    difficulty: DIFF[S.cfg.diff].name, contract: CONTRACTS[S.cfg.contract].name, rival: `뉴웨이브 상사(대표 ${CEO().name})`,
+    storesOnStreet: Math.round(row.n), competitionStage: row.tier, fairShare: Math.round(100 / row.n),
+    customers: { streetVisitors: Math.round(row.visitors), purchaseRate: row.visitors ? Math.round(row.buyers / row.visitors * 100) : 0, unitsPerBuyer: row.buyers ? +(row.units / row.buyers).toFixed(2) : 0,
+      myVisitors: Math.round(row.meVisit), myBuyers: Math.round(row.meBuy),
+      bySegment: SEGS.map(sg => ({ type: sg.name, streetMix: Math.round(row.segMix[sg.key] * 100), myShare: Math.round(row.segShare[sg.key] * 100) })) },
+    rivals: (row.rivals || []).map(r => ({ name: r.name, ceo: r.ceo, price: r.price, quality: +r.Q.toFixed(1), brand: Math.round(r.B), share: Math.round(r.share * 100) })),
+    month: row.m, phase: PHASES[row.phase].name, nextPhase: PHASES[row.next].name,
+    revenue_man: man(row.rev), variableCost_man: man(row.var), fixedCost_man: man(row.fixed), interest_man: man(row.interest), invest_man: man(row.invest),
+    operatingProfit_man: man(row.op), cash_man: man(row.cash), netWorth_man: man(row.capital), debt_man: man(row.debt),
+    share: Math.round(row.share * 100), prevShare: S.months[row.m - 2] ? Math.round(S.months[row.m - 2].share * 100) : null,
+    myAvgPrice: Math.round(row.price), rivalAvgPrice: Math.round(row.rp), myQuality: +row.Q.toFixed(1), rivalQuality: +row.rvQ.toFixed(1), myBrand: Math.round(row.B), rivalBrand: Math.round(row.rvB),
+    bankruptcyLine_man: man(bankruptLine()), marginToBankruptcy_man: man(row.margin), emergencyLoan: row.emerg, creditGrade: CREDIT[S.me.credit].g,
+    events: S.log.filter(x => x.g >= from && x.g <= to).map(x => x.text).slice(-12),
+  };
+}
+function finalPayload(r) {
+  return {
+    difficulty: DIFF[S.cfg.diff].name, contract: CONTRACTS[S.cfg.contract].name, contractOk: r.contractOk, rival: `뉴웨이브 상사(대표 ${CEO().name})`,
+    result: S.ended === 'clear' ? '12개월 생존' : `파산(월말 순자산이 ${man(bankruptLine())}만 아래)`, grade: r.grade,
+    startCash_man: man(S.startCash), finalNetWorth_man: man(r.capital), companyValue_man: man(r.value), vsUntouchedStore_man: man(r.edge), avgShare: Math.round(r.shareAvg * 100),
+    months: S.months.map(x => ({ m: x.m, phase: PHASES[x.phase].name, op_man: man(x.op), netWorth_man: man(x.capital), share: Math.round(x.share * 100), price: Math.round(x.price), rivalPrice: Math.round(x.rp), marginToBankruptcy_man: man(x.margin) })),
+    competitionStage: S.tier, entrants: S.entries.map(e => `${dateLabel(e.g)} ${e.name} 개업`), closed: S.gone.filter(r => r.closedAt != null).map(r => `${dateLabel(r.closedAt)} ${r.name} 폐업`),
+    attacks: S.attacks.length, decisions: S.decisions.slice(-20).map(x => `${dateLabel(x.g)} ${x.text}`),
+  };
+}
+function wireAi(btnId, boxId, getPayload, kind, fallback) {
+  el(btnId).addEventListener('click', async () => {
+    const btn = el(btnId), box = el(boxId);
+    btn.disabled = true; btn.textContent = '조언자가 생각하는 중…';
+    box.hidden = false; box.className = 'ai-text'; box.textContent = '';
+    try {
+      box.textContent = `${ADVISORS[S.cfg.adv].name}: ${await askAdvisor(kind, getPayload())}`;
+      btn.hidden = true;
+    } catch (e) {
+      box.className = 'ai-text err';
+      box.textContent = (String(e.message).includes('NO_KEY') ? 'AI 키가 설정되지 않았다 (서버 환경변수 OPENAI_API_KEY). ' : 'AI 조언을 불러오지 못했다. ') + '대신 기본 브리핑: ' + fallback();
+      btn.disabled = false; btn.textContent = '✨ 다시 시도';
+    }
+  });
+}
+let lastSettleRow = null;
+wireAi('stAiBtn', 'stAi', () => monthPayload(lastSettleRow), 'month', () => `${lastSettleRow.m}월 영업이익 ${fmtS(lastSettleRow.op)}, 점유율 ${pct(lastSettleRow.share)}. 장부에서 지난달과 나란히 비교해 보자.`);
+wireAi('rpAiBtn', 'rpAi', () => finalPayload(evaluate()), 'final', () => el('rpBrief').textContent);
+function resetAi(btnId, boxId, label) { const b = el(btnId); b.hidden = false; b.disabled = false; b.textContent = label; el(boxId).hidden = true; el(boxId).textContent = ''; }
+
+/* ---------- 결과 리포트 ---------- */
+function showReport() {
+  const r = evaluate(), me = S.me, months = S.months;
+  const endM = months.length;
+  const titles = { clear: '12개월 생존', bankrupt: `파산 · 순자산이 파산선 ${fmtM(bankruptLine())} 아래 (${endM}월 말)` };
+  el('rpGrade').textContent = r.grade;
+  el('rpGrade').style.color = r.clear ? 'var(--me)' : 'var(--bad)';
+  el('rpTitle').textContent = titles[S.ended];
+  el('rpSub').textContent = `${DIFF[S.cfg.diff].name} · ${S.cfg.randomMarket ? `랜덤 시장(${S.cfg.seed}번 — 번호로 고르기에 입력하면 다시 할 수 있다)` : `시장 ${S.cfg.seed}번`} · 최종 순자산 ${fmtM(r.capital)} · 기업가치 ${fmtM(r.value)} (시작 ${fmtM(S.startCash)}) · 같은 시장에서 손대지 않은 가게보다 ${fmtS(r.edge)}` + (S.cfg.contract !== 'none' ? ` · 계약 '${CONTRACTS[S.cfg.contract].name}' ${r.contractOk ? '성공' : '실패'}` : '');
+  drawChart();
+  // facts
+  const facts = [];
+  const mg = months.map(x => x.rev ? x.op / x.rev : 0);
+  let worst = null; for (let i = 1; i < months.length; i++) { const dd = mg[i] - mg[i - 1]; if (!worst || dd < worst.dd) worst = { i, dd }; }
+  if (worst && worst.dd < 0) facts.push(`영업이익률이 가장 크게 떨어진 달: ${months[worst.i].m}월 (${pct(mg[worst.i - 1])} → ${pct(mg[worst.i])}).`);
+  if (months.length) { const mn = months.reduce((a, b) => b.cash < a.cash ? b : a); facts.push(`월말 현금이 가장 적었던 달: ${mn.m}월 (${fmtM(mn.cash)}).`); }
+  const attD = S.days.filter(x => x.att), calm = S.days.filter(x => !x.att);
+  if (attD.length) facts.push(`경쟁사 공세 ${S.attacks.length}회, 공세 기간 평균 점유율 ${pct(avg(attD.map(x => x.share)))} · 그 외 기간 ${pct(avg(calm.map(x => x.share)))}.`);
+  const em = months.filter(x => x.emerg).map(x => x.m + '월');
+  if (em.length) facts.push(`긴급 운전자금이 생긴 달: ${em.join(', ')}.`);
+  if (months.length && months[0].segShare) {
+    const ys = SEGS.map(sg => ({ sg, v: avg(months.map(r => r.segShare[sg.key])) })).sort((x, y) => y.v - x.v);
+    facts.push(`손님 유형별 평균 점유율: ${ys.map(x => `${x.sg.name} ${pct(x.v)}`).join(' · ')} — 가장 강했던 층은 ${ys[0].sg.name}, 가장 약했던 층은 ${ys[ys.length - 1].sg.name}.`);
+    const conv = months.filter(r => r.visitors).map(r => ({ m: r.m, c: r.buyers / r.visitors }));
+    if (conv.length > 1) { const lo = conv.reduce((a, b) => b.c < a.c ? b : a), hi = conv.reduce((a, b) => b.c > a.c ? b : a); facts.push(`거리 구매율이 가장 낮았던 달: ${lo.m}월 ${pct(lo.c)} · 가장 높았던 달: ${hi.m}월 ${pct(hi.c)}.`); }
+  }
+  if (S.entries.length) facts.push(`새로 들어온 경쟁사: ${S.entries.map(e => `${e.name}(${dateOf(e.g).m}월)`).join(', ')} · 최종 경쟁 ${S.tier}단계.`);
+  const closedR = S.gone.concat(S.rivals).filter(r => r.closedAt != null);
+  if (closedR.length) facts.push(`문을 닫은 경쟁사: ${closedR.map(r => `${r.name}(${dateOf(r.closedAt).m}월)`).join(', ')}.`);
+  const kinds = { price: 0, q: 0, mkt: 0, loan: 0, edu: 0, cost: 0, remodel: 0, member: 0 }; S.decisions.forEach(x => { if (x.kind in kinds) kinds[x.kind]++; });
+  const extraInv = kinds.edu + kinds.cost + kinds.remodel + kinds.member;
+  facts.push(`결정 기록: 가격 변경 ${kinds.price}회 · 품질 투자 ${kinds.q}회 · 마케팅 ${kinds.mkt}회` + (extraInv ? ` · 기타 투자 ${extraInv}회(교육 ${kinds.edu} · 설비 ${kinds.cost} · 리모델링 ${kinds.remodel} · 멤버십 ${kinds.member})` : '') + ` · 대출 ${kinds.loan}회.`);
+  const firstInv = S.decisions.find(x => x.kind in INV);
+  if (firstInv) facts.push(`첫 투자 시점: ${dateLabel(firstInv.g)} (${firstInv.text}).`);
+  const ul = el('rpFacts'); ul.innerHTML = ''; facts.forEach(f => { const li = document.createElement('li'); li.textContent = f; ul.append(li); });
+  el('rpBrief').textContent = briefing(r, attD, calm, mg);
+  const spk = (S.say && rivalById(S.say.who)) || S.main;
+  el('rpRivalImg').src = spk.ceo.img; el('rpRivalName').textContent = `${spk.name} 대표 ${spk.ceo.name}`; el('rpRivalName').style.color = spk.colors.sign;
+  el('rpRivalQuote').textContent = S.say ? `“${S.say.text}”` : '';
+  // compare
+  const prev = store('capi.lastRun');
+  const cur = { grade: r.grade, months: endM, capital: r.capital, share: r.shareAvg, diff: DIFF[S.cfg.diff].name, seed: S.cfg.seed };
+  const cw = el('rpCompareWrap'), cmp = el('rpCompare');
+  if (prev) {
+    cw.hidden = false;
+    cmp.innerHTML = '';
+    const rowsC = [['', '지난 판', '이번 판'], ['조건', `${prev.diff} · 시장 ${prev.seed}`, `${cur.diff} · 시장 ${cur.seed}`], ['결과', `${prev.grade} · ${prev.months}개월`, `${cur.grade} · ${cur.months}개월`], ['최종 순자산', fmtM(prev.capital), fmtM(cur.capital)], ['평균 점유율', pct(prev.share), pct(cur.share)]];
+    rowsC.forEach((rw, i) => rw.forEach(c => { const s = document.createElement('span'); s.textContent = c; if (i === 0 || rw[0] === c) s.className = 'h'; cmp.append(s); }));
+  } else cw.hidden = true;
+  store('capi.lastRun', cur);
+  resetAi('rpAiBtn', 'rpAi', '✨ 조언자에게 AI 총평 듣기');
+  el('report').hidden = false;
+}
+
+function briefing(r, attD, calm, mg) {
+  const months = S.months, adv = S.cfg.adv;
+  const name = ADVISORS[adv].name;
+  if (!months.length) return `${name}: 기록이 너무 짧다. 첫 달 정산 전에 무슨 일이 있었는지 장부의 기록을 보자.`;
+  const best = months.reduce((a, b) => (b.op > a.op ? b : a)), worst = months.reduce((a, b) => (b.op < a.op ? b : a));
+  return `${name}: 영업이익이 가장 좋았던 달은 ${best.m}월(${fmtS(best.op)}, 평균가 ${fmtWon(best.price)}), 가장 나빴던 달은 ${worst.m}월(${fmtS(worst.op)}, 평균가 ${fmtWon(worst.price)})이다. 두 달의 가격·경기·경쟁사 가격을 나란히 놓고 보자.`;
+}
+
+function drawChart() {
+  const svg = el('rpChart'), months = S.months, n = Math.max(1, months.length);
+  const L = 56, R = 664, X = i => L + (i / n) * (R - L);
+  const caps = months.map(x => man(x.capital));
+  const top = Math.max(man(S.startCash), ...caps, 0), bot = Math.min(0, ...caps);
+  const span = Math.max(1, top - bot);
+  const Y1 = v => 30 + (1 - (v - bot) / span) * 140;
+  const phaseTint = ['rgba(108,203,155,.10)', 'rgba(108,203,155,.06)', 'rgba(0,0,0,0)', 'rgba(234,165,60,.10)', 'rgba(242,103,95,.12)'];
+  let h = '';
+  months.forEach((x, i) => { h += `<rect x="${X(i)}" y="30" width="${X(i + 1) - X(i)}" height="140" fill="${phaseTint[x.phase]}"/>`; });
+  S.attacks.forEach(a => { const s = a.start / DPM, e = Math.min(a.end / DPM, n); if (s < n) h += `<rect x="${X(s)}" y="30" width="${Math.max(2, X(e) - X(s))}" height="140" fill="rgba(164,149,255,.16)"/>`; });
+  const steps = 4; for (let k = 0; k <= steps; k++) { const v = Math.round(bot + span * k / steps); h += `<line x1="${L}" x2="${R}" y1="${Y1(v)}" y2="${Y1(v)}" stroke="var(--line)"/><text x="${L - 6}" y="${Y1(v) + 4}" text-anchor="end" font-size="11" fill="var(--muted)">${v.toLocaleString('ko-KR')}만</text>`; }
+  if (bot < 0) h += `<line x1="${L}" x2="${R}" y1="${Y1(0)}" y2="${Y1(0)}" stroke="var(--bad)" stroke-dasharray="4 3"/>`;
+  const pts = [[X(0), Y1(man(S.startCash))]].concat(months.map((x, i) => [X(i + 1), Y1(man(x.capital))]));
+  h += `<polyline points="${pts.map(p => p.join(',')).join(' ')}" fill="none" stroke="var(--me)" stroke-width="2.5"/>`;
+  pts.slice(1).forEach(p => { h += `<circle cx="${p[0]}" cy="${p[1]}" r="3" fill="var(--me)"/>`; });
+  h += `<text x="${L}" y="18" font-size="12" font-weight="600" fill="var(--fg)">순자산(만원) · 배경: 경기 국면 · 보라 띠: 경쟁사 공세</text>`;
+  const marks = { q: '품질', mkt: '광고', edu: '교육', cost: '설비', remodel: '리모델', member: '멤버십', loan: '대출', price: '가격' };
+  const used = {};
+  S.decisions.filter(dd => marks[dd.kind]).forEach(dd => {
+    const xx = X(dd.g / DPM); const key = Math.round(xx / 6); used[key] = (used[key] || 0) + 1; if (used[key] > 2) return;
+    const yy = 176 + (used[key] - 1) * 12;
+    h += `<line x1="${xx}" x2="${xx}" y1="30" y2="170" stroke="var(--fg)" stroke-opacity=".18"/><text x="${xx}" y="${yy + 8}" text-anchor="middle" font-size="10" fill="var(--fg)">${marks[dd.kind]}</text>`;
+  });
+  const Y2 = v => 300 - v * 90;
+  h += `<text x="${L}" y="214" font-size="12" font-weight="600" fill="var(--fg)">월 평균 점유율${months.some(x => x.n > 2.05) ? ' · 보라 선: 공정 몫(1 ÷ 가게 수)' : ''}</text>`;
+  h += `<line x1="${L}" x2="${R}" y1="${Y2(0.5)}" y2="${Y2(0.5)}" stroke="var(--line)" stroke-dasharray="3 3"/><text x="${L - 6}" y="${Y2(0.5) + 4}" text-anchor="end" font-size="11" fill="var(--muted)">50%</text>`;
+  h += `<line x1="${L}" x2="${R}" y1="300" y2="300" stroke="var(--line)"/>`;
+  months.forEach((x, i) => { const bw = (X(i + 1) - X(i)) * 0.6, bx = X(i) + (X(i + 1) - X(i) - bw) / 2; h += `<rect x="${bx}" y="${Y2(x.share)}" width="${bw}" height="${300 - Y2(x.share)}" rx="2" fill="var(--me)" fill-opacity=".75"/><text x="${bx + bw / 2}" y="${Y2(x.share) - 4}" text-anchor="middle" font-size="10" fill="var(--muted)">${Math.round(x.share * 100)}</text><text x="${bx + bw / 2}" y="314" text-anchor="middle" font-size="11" fill="var(--muted)">${x.m}월</text>` + (x.n > 2.05 ? `<line x1="${bx - 3}" x2="${bx + bw + 3}" y1="${Y2(1 / x.n)}" y2="${Y2(1 / x.n)}" stroke="var(--rival)" stroke-width="2"/>` : ''); });
+  svg.innerHTML = h;
+}
+
+/* ---------- 시작 화면 ---------- */
+const pick = { diff: 'basic', adv: 'analyst', contract: 'none', alloc: { q: 5, b: 5 } };
+function buildOpts(boxId, src, key, sub) {
+  const box = el(boxId); box.innerHTML = '';
+  for (const [k, v] of Object.entries(src)) {
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'opt'; b.id = `${key}-${k}`; b.setAttribute('aria-pressed', String(pick[key] === k));
+    const t = document.createElement('b'); t.textContent = sub ? `${v.name} · ${v[sub]}` : v.name; const s = document.createElement('small'); s.textContent = v.desc;
+    b.append(t, s);
+    b.addEventListener('click', () => { pick[key] = k; box.querySelectorAll('.opt').forEach(o => o.setAttribute('aria-pressed', String(o === b))); });
+    box.append(b);
+  }
+}
+buildOpts('optDiff', DIFF, 'diff');
+function renderRivalPreview() {
+  const c = RIVAL_CEO[pick.diff] || RIVAL_CEO.basic, box = el('rvPreview'); box.innerHTML = '';
+  const im = document.createElement('img'); im.src = c.img; im.alt = ''; im.width = 32; im.height = 32;
+  const t = document.createElement('span'); t.textContent = `첫 상대: 뉴웨이브 상사 대표 ${c.name} — ${c.tag}. “${c.lines.start[0]}” (3~5월쯤부터 새 경쟁사가 하나씩 들어온다. 뉴웨이브 능력치와 시기는 시장마다 다르다)`;
+  box.append(im, t);
+}
+el('optDiff').addEventListener('click', () => setTimeout(renderRivalPreview, 0));
+renderRivalPreview();
+
+// 시작 투자 포인트 10점: 품질 1점 = +0.2, 브랜드 1점 = +3
+const ALLOC_TOTAL = 10;
+function renderAlloc() {
+  const a = pick.alloc, left = ALLOC_TOTAL - a.q - a.b;
+  el('aQ').textContent = a.q; el('aB').textContent = a.b;
+  el('aQNote').textContent = `품질 5.0 → ${(5 + ALLOC_Q * a.q).toFixed(1)} · 시작 설계라 원가는 그대로`;
+  el('aBNote').textContent = `브랜드 30 → ${Math.round(30 + ALLOC_B * a.b)} · 매달 조금씩 줄어든다`;
+  el('aQm').disabled = a.q <= 0; el('aBm').disabled = a.b <= 0; el('aQp').disabled = left <= 0; el('aBp').disabled = left <= 0;
+  el('aLeft').textContent = `1점 = 품질 +${ALLOC_Q} 또는 브랜드 +${ALLOC_B} (10점을 한쪽에 몰면 품질 투자·마케팅 한 번쯤) · 남은 포인트 ${left}` + (left > 0 ? ' (남기면 사라진다)' : '');
+}
+[['aQm', 'q', -1], ['aQp', 'q', 1], ['aBm', 'b', -1], ['aBp', 'b', 1]].forEach(([id, k, dv]) => el(id).addEventListener('click', () => {
+  const a = pick.alloc, nv = a[k] + dv;
+  if (nv < 0 || (dv > 0 && a.q + a.b >= ALLOC_TOTAL)) return;
+  a[k] = nv; renderAlloc();
+}));
+renderAlloc();
+(() => {
+  const box = el('optCon'); box.innerHTML = '';
+  for (const [k, v] of Object.entries(CONTRACTS)) {
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'opt'; b.id = `contract-${k}`; b.setAttribute('aria-pressed', String(pick.contract === k));
+    const t = document.createElement('b'); t.textContent = v.name;
+    if (v.tag) { const tg = document.createElement('span'); tg.className = 'ct-tag'; tg.textContent = v.tag; t.append(tg); }
+    const lines = document.createElement('span'); lines.className = 'lines';
+    const add = (txt, cls) => { const s = document.createElement('small'); s.textContent = txt; if (cls) s.className = cls; lines.append(s); };
+    add('목표: ' + v.goal);
+    for (const x of v.perks || []) add('＋ ' + x, 'ct-perk');
+    for (const x of v.limits || []) add('－ ' + x, 'ct-limit');
+    if (v.fail) { add('실패: ' + v.fail); add('보상: 성공하면 최종 등급 +1'); }
+    if (v.concept) add('경제 개념: ' + v.concept, 'ct-concept');
+    b.append(t, lines);
+    b.addEventListener('click', () => { pick.contract = k; box.querySelectorAll('.opt').forEach(o => o.setAttribute('aria-pressed', String(o === b))); });
+    box.append(b);
+  }
+})();
+el('seedRnd').addEventListener('click', () => { el('seedIn').value = 1000 + Math.floor(Math.random() * 9000); });
+
+function begin(cfg) {
+  newGame(cfg);
+  VIS.cust = []; VIS.queue = []; VIS.pops = []; acc = 0;
+  pauses.clear(); speed = 1; syncSpeed();
+  ['startScreen', 'report', 'ledger', 'eventModal', 'settleModal'].forEach(id => el(id).hidden = true);
+  hooks.news(); updateHUD();
+  const guided = store('capi.guided');
+  if (!guided) { pauses.add('guide'); el('guide').hidden = false; }
+}
+const randomSeed = () => 10000 + Math.floor(Math.random() * 90000);
+let seedMode = store('capi.seedMode') || 'num';
+function syncSeedMode() {
+  el('mkNum').setAttribute('aria-pressed', String(seedMode === 'num')); el('mkRand').setAttribute('aria-pressed', String(seedMode === 'rand'));
+  el('seedNumBox').hidden = seedMode !== 'num'; el('seedRandNote').hidden = seedMode !== 'rand';
+}
+el('mkNum').addEventListener('click', () => { seedMode = 'num'; store('capi.seedMode', seedMode); syncSeedMode(); });
+el('mkRand').addEventListener('click', () => { seedMode = 'rand'; store('capi.seedMode', seedMode); syncSeedMode(); });
+syncSeedMode();
+el('btnStart').addEventListener('click', () => {
+  const rnd = seedMode === 'rand', seed = rnd ? randomSeed() : (parseInt(el('seedIn').value, 10) || 1024);
+  begin({ diff: pick.diff, adv: pick.adv, contract: pick.contract, seed, randomMarket: rnd, alloc: { ...pick.alloc } });
+});
+el('rpRandom').addEventListener('click', () => begin({ ...S.cfg, seed: randomSeed(), randomMarket: true }));
+el('guideOk').addEventListener('click', () => { store('capi.guided', 1); el('guide').hidden = true; pauses.delete('guide'); });
+el('rpRetry').addEventListener('click', () => begin({ ...S.cfg }));
+el('rpNew').addEventListener('click', () => { el('report').hidden = true; el('startScreen').hidden = false; pauses.add('start'); });
+el('rpLedger').addEventListener('click', () => { renderLedger(); el('autoPauseWrap').hidden = true; el('ledger').hidden = false; });
+
+/* ---------- 입장(닉네임 게스트) · 모드 선택 · 멀티플레이 로비/대기실(디자인 미리보기) ---------- */
+const FRONT = ['entryScreen', 'modeScreen', 'lobbyScreen', 'roomScreen'];
+const frontOpen = () => FRONT.some(id => !el(id).hidden);
+function showFront(id) { FRONT.concat(['startScreen']).forEach(x => { el(x).hidden = x !== id; }); if (id === 'modeScreen') renderResume(); }
+const FACE_BG = ['#f0b44c', '#a495ff', '#4cc9b0', '#f08cc0', '#b8e04a', '#ff7a5c', '#6fb3ff', '#e0c070'];
+const FACE_HAIR = ['#2b2f3a', '#3a2a1c', '#141414', '#d9a441', '#6b3b2a', '#1c1420'];
+function faceOf(nick) {
+  let h = 2166136261; for (const ch of nick) { h ^= ch.codePointAt(0); h = Math.imul(h, 16777619); }
+  h >>>= 0;
+  return makeFace({ bg: FACE_BG[h % FACE_BG.length], hair: FACE_HAIR[(h >>> 4) % FACE_HAIR.length], shirt: ['#2f7f70', '#7a3a62', '#4f6b1f', '#2b2f3a', '#3b3a68', '#6e4b33'][(h >>> 8) % 6], style: (h >>> 12) % 4 });
+}
+let profile = store('capi.profile');
+if (!profile || typeof profile.nick !== 'string') profile = null;
+const NICK_OK = /^[가-힣A-Za-z0-9_ ]{2,10}$/;
+function setMini(box) {
+  box.innerHTML = '';
+  if (!profile) return;
+  const im = document.createElement('img'); im.alt = ''; im.src = faceOf(profile.nick);
+  const b = document.createElement('b'); b.textContent = profile.nick;
+  const t = document.createElement('span'); t.textContent = '사장님';
+  box.append(im, b, t);
+}
+function syncProfileUI() {
+  for (const id of ['modeMe', 'lobbyMe', 'roomMe', 'startMe']) setMini(el(id));
+  el('meChip').hidden = !profile;
+  if (profile) { el('meChipImg').src = faceOf(profile.nick); el('meChipName').textContent = profile.nick; }
+}
+function renderEntry(editing) {
+  const known = !!profile && !editing;
+  el('entryWelcome').hidden = !known; el('entryForm').hidden = known; el('entryChange').hidden = !known;
+  if (known) { el('entryMeImg').src = faceOf(profile.nick); el('entryMeName').textContent = profile.nick; }
+  else { el('nickIn').value = profile ? profile.nick : ''; previewNick(); setTimeout(() => el('nickIn').focus({ preventScroll: true }), 0); }
+  el('entryGo').textContent = known ? '입장하기' : '이 닉네임으로 입장';
+}
+function previewNick() {
+  const v = el('nickIn').value.trim(), msg = el('nickMsg');
+  el('nickFace').src = faceOf(v || '?');
+  if (!v) { msg.className = 'note'; msg.textContent = '가입 없이 닉네임만 정하면 바로 시작한다. 멀티플레이에서 다른 사람에게 보이는 이름이다.'; return false; }
+  if (!NICK_OK.test(v)) { msg.className = 'note err'; msg.textContent = '2~10자의 한글·영문·숫자로 정해 주세요.'; return false; }
+  msg.className = 'note'; msg.textContent = `거리에서 '${v} 사장님'으로 불린다. 얼굴은 닉네임에 따라 정해진다.`; return true;
+}
+el('nickIn').addEventListener('input', previewNick);
+el('nickIn').addEventListener('keydown', e => { if (e.key === 'Enter') el('entryGo').click(); });
+el('entryChange').addEventListener('click', () => renderEntry(true));
+el('entryGo').addEventListener('click', () => {
+  if (el('entryForm').hidden === false) {
+    if (!previewNick()) { el('nickIn').focus(); return; }
+    profile = { nick: el('nickIn').value.trim(), since: profile ? profile.since : Date.now() };
+    store('capi.profile', profile);
+  }
+  syncProfileUI(); showFront('modeScreen');
+});
+el('modeNick').addEventListener('click', () => { showFront('entryScreen'); renderEntry(true); });
+el('modeSolo').addEventListener('click', () => { showFront('startScreen'); renderRivalPreview(); });
+function renderResume() {
+  const info = saveInfo(); el('resumeBox').hidden = !info; if (!info) return;
+  const ago = Math.max(0, Math.round((Date.now() - info.at) / 60000));
+  el('resumeInfo').textContent = `${dateLabel(info.g)} · ${DIFF[info.cfg.diff].name} · 시장 ${info.cfg.seed}번 · ${ago < 1 ? '방금' : ago < 60 ? ago + '분 전' : Math.round(ago / 60) + '시간 전'} 저장. 새로 시작하면 이 기록은 지워진다.`;
+}
+function resumeGame() {
+  let s;
+  try { s = restore(localStorage.getItem(SAVE_KEY)); } catch (e) { clearSave(); renderResume(); return toast('저장된 판을 읽지 못해 지웠다.'); }
+  setS(s);
+  VIS.cust = []; VIS.queue = []; VIS.pops = []; acc = 0;
+  pauses.clear(); pauses.add('user'); speed = 1; syncSpeed();
+  showFront(null);
+  ['report', 'ledger', 'eventModal', 'settleModal', 'guide'].forEach(id => el(id).hidden = true);
+  hooks.news(); hooks.event(); updateHUD();
+  toast(`${dateLabel(S.g)}부터 이어간다. 준비되면 Space로 시간을 흐르게 하자.`);
+}
+el('resumeGo').addEventListener('click', resumeGame);
+el('resumeDrop').addEventListener('click', () => { clearSave(); renderResume(); });
+el('modeMulti').addEventListener('click', () => { showFront('lobbyScreen'); renderLobby(); });
+el('startBack').addEventListener('click', () => showFront('modeScreen'));
+el('lobbyBack').addEventListener('click', () => showFront('modeScreen'));
+
+// 로비: 방 만들기 설정
+const room = { name: '', max: 4, diff: 'basic', market: 'rand', seed: 1024, pub: true, code: '', host: true, ready: false, demo: false, adv: 'analyst', alloc: { q: 5, b: 5 }, hostName: '' };
+function chipGroup(boxId, items, get, set) {
+  const box = el(boxId); box.innerHTML = '';
+  for (const [v, label] of items) {
+    const b = document.createElement('button'); b.type = 'button'; b.textContent = label; b.setAttribute('aria-pressed', String(get() === v));
+    b.addEventListener('click', () => { set(v); box.querySelectorAll('button').forEach(x => x.setAttribute('aria-pressed', String(x === b))); });
+    box.append(b);
+  }
+}
+const DEMO_ROOMS = [
+  { name: '경제 2반 대결', host: '민지', n: 3, max: 4, diff: 'basic', market: '랜덤 시장' },
+  { name: '불황 버티기 연습', host: '서준', n: 1, max: 6, diff: 'hard', market: '시장 2048번' },
+  { name: '극한 고수만', host: '하린', n: 2, max: 2, diff: 'extreme', market: '랜덤 시장' },
+];
+const DEMO_PLAYERS = [
+  { nick: '민지', q: 7, b: 3, ready: true }, { nick: '서준', q: 2, b: 8, ready: false }, { nick: '하린', q: 5, b: 5, ready: true },
+  { nick: '도현', q: 10, b: 0, ready: true }, { nick: '유나', q: 4, b: 6, ready: false },
+];
+const makeCode = () => { const A = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; let c = ''; for (let i = 0; i < 6; i++) c += A[Math.floor(Math.random() * A.length)]; return c; };
+function renderLobby() {
+  chipGroup('rmMax', [[2, '2명'], [3, '3명'], [4, '4명'], [6, '6명']], () => room.max, v => { room.max = v; });
+  chipGroup('rmDiff', Object.entries(DIFF).map(([k, v]) => [k, v.name]), () => room.diff, v => { room.diff = v; });
+  chipGroup('rmMarket', [['rand', '랜덤 시장'], ['num', '번호로 고르기']], () => room.market, v => { room.market = v; el('rmSeed').hidden = v !== 'num'; });
+  el('rmSeed').hidden = room.market !== 'num';
+  if (!el('rmName').value && profile) el('rmName').placeholder = `${profile.nick} 사장님의 방`;
+  const list = el('roomList'); list.innerHTML = '';
+  for (const r of DEMO_ROOMS) {
+    const row = document.createElement('div'); row.className = 'room-row';
+    const t = document.createElement('b'); t.textContent = r.name;
+    const seats = document.createElement('span'); seats.className = 'seats'; for (let i = 0; i < r.max; i++) { const d = document.createElement('i'); if (i < r.n) d.className = 'on'; seats.append(d); }
+    const meta = document.createElement('span'); meta.className = 'note'; meta.textContent = `방장 ${r.host} · ${DIFF[r.diff].name} · ${r.market} · ${r.n}/${r.max}명 `; meta.append(seats);
+    const b = document.createElement('button'); b.type = 'button'; b.className = r.n >= r.max ? 'ghost' : 'primary'; b.textContent = r.n >= r.max ? '가득 참' : '참가'; b.disabled = r.n >= r.max;
+    b.addEventListener('click', () => enterRoom({ name: r.name, host: false, hostName: r.host, max: r.max, diff: r.diff, market: r.market === '랜덤 시장' ? 'rand' : 'num', seed: 2048, demo: true, code: makeCode() }));
+    row.append(t, meta, b); list.append(row);
+  }
+}
+el('rmCreate').addEventListener('click', () => {
+  const nm = el('rmName').value.trim() || el('rmName').placeholder || '같은 시장 대결';
+  const seed = parseInt(el('rmSeed').value, 10) || 1024;
+  enterRoom({ name: nm.slice(0, 16), host: true, hostName: profile ? profile.nick : '나', max: room.max, diff: room.diff, market: room.market, seed, pub: el('rmPublic').checked, demo: false, code: makeCode() });
+});
+el('joinCode').addEventListener('input', e => { e.target.value = e.target.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6); el('joinMsg').className = 'note'; el('joinMsg').textContent = '친구에게 받은 6자리 코드를 넣는다.'; });
+el('joinCode').addEventListener('keydown', e => { if (e.key === 'Enter') el('joinGo').click(); });
+el('joinGo').addEventListener('click', () => {
+  const c = el('joinCode').value;
+  if (c.length !== 6) { el('joinMsg').className = 'note err'; el('joinMsg').textContent = '방 코드는 6자리다.'; return; }
+  el('joinMsg').className = 'note'; el('joinMsg').textContent = `'${c}' 방을 찾는 중… (미리보기: 예시 방으로 들어간다)`;
+  setTimeout(() => enterRoom({ name: `${c} 방`, host: false, hostName: '민지', max: 4, diff: 'basic', market: 'rand', seed: 2048, demo: true, code: c }), 600);
+});
+
+// 대기실
+function enterRoom(cfg) {
+  Object.assign(room, cfg, { ready: false, adv: pick.adv, alloc: { ...pick.alloc } });
+  el('roomDemo').checked = room.demo;
+  showFront('roomScreen'); renderRoom();
+}
+function roomPlayers() {
+  const me = { nick: profile ? profile.nick : '나', q: room.alloc.q, b: room.alloc.b, ready: room.ready, me: true, host: room.host };
+  const others = room.demo ? DEMO_PLAYERS.filter(p => !profile || p.nick !== profile.nick) : [];
+  let list;
+  if (room.host) list = [me, ...others.slice(0, room.max - 1)];
+  else { const hostP = { nick: room.hostName, q: 6, b: 4, ready: true, host: true }; list = [hostP, me, ...others.filter(p => p.nick !== room.hostName).slice(0, Math.max(0, room.max - 2))]; }
+  return list.slice(0, room.max);
+}
+function renderRoom() {
+  el('roomTitle').textContent = room.name; el('roomCode').textContent = room.code;
+  const ps = roomPlayers();
+  el('roomStatus').textContent = `대기 중 · ${ps.length}/${room.max}명 · ${room.host ? '내가 방장' : `방장 ${room.hostName}`}`;
+  const box = el('players'); box.innerHTML = '';
+  for (const p of ps) {
+    const d = document.createElement('div'); d.className = 'player' + (p.me ? ' me-p' : '');
+    const im = document.createElement('img'); im.alt = ''; im.src = faceOf(p.nick);
+    const info = document.createElement('div'); info.className = 'pinfo';
+    const nm = document.createElement('span'); nm.className = 'pname'; nm.textContent = p.nick + (p.me ? ' (나)' : '');
+    if (p.host) { const h = document.createElement('span'); h.className = 'host-tag'; h.textContent = '방장'; nm.append(h); }
+    const meta = document.createElement('span'); meta.className = 'pmeta'; meta.textContent = `시작 포인트 품질 ${p.q ?? 5} · 브랜드 ${p.b ?? 5}`;
+    info.append(nm, meta);
+    const pill = document.createElement('span'); pill.className = 'pill ' + (p.ready ? 'good' : ''); pill.textContent = p.ready ? '준비 완료' : '준비 중';
+    d.append(im, info, pill); box.append(d);
+  }
+  for (let i = ps.length; i < room.max; i++) { const d = document.createElement('div'); d.className = 'player empty'; d.textContent = `빈 자리 · 코드 ${room.code}를 공유해 초대`; box.append(d); }
+  kv(el('roomSettings'), [
+    ['난도', DIFF[room.diff].name], ['시장', room.market === 'rand' ? '랜덤 (시작할 때 공개)' : `${room.seed}번`], ['인원', `최대 ${room.max}명`],
+    ['공개', room.pub === false ? '비공개 (코드로만)' : '공개 방 목록'], ['순위 기준', '12개월 뒤 기업가치'], ['시간', '방 전체가 같은 속도'],
+  ]);
+
+  el('raQ').textContent = room.alloc.q; el('raB').textContent = room.alloc.b;
+  const left = ALLOC_TOTAL - room.alloc.q - room.alloc.b;
+  el('raQm').disabled = room.alloc.q <= 0 || room.ready; el('raBm').disabled = room.alloc.b <= 0 || room.ready; el('raQp').disabled = left <= 0 || room.ready; el('raBp').disabled = left <= 0 || room.ready;
+
+  el('roomReady').textContent = room.ready ? '준비 취소' : '준비 완료';
+  el('roomReady').className = room.ready ? 'ghost' : 'primary';
+  const allReady = ps.every(p => p.ready), enough = ps.length >= 2;
+  el('roomStart').hidden = !room.host;
+  el('roomStart').disabled = true;
+  el('startNote').textContent = !room.host ? '방장이 시작하면 모두 함께 1월 1일차로 들어간다.' : !enough ? '2명 이상 모여야 시작할 수 있다.' : !allReady ? '모두 준비하면 시작할 수 있다.' : '모두 준비됐다. (미리보기라 실제 시작은 실시간 연결 후에 열린다)';
+  // 게임 중 순위판 미리보기
+  const rk = el('rankPreview'); rk.innerHTML = '';
+  const vals = [4820, 4310, 3990, 3550, 3120, 2600];
+  ps.forEach((p, i) => {
+    const r = document.createElement('div'); r.className = 'rank-row' + (p.me ? ' me-r' : '');
+    const a = document.createElement('span'); a.className = 'rk'; a.textContent = i + 1;
+    const im = document.createElement('img'); im.alt = ''; im.src = faceOf(p.nick);
+    const n = document.createElement('span'); n.textContent = p.nick; n.style.overflow = 'hidden'; n.style.textOverflow = 'ellipsis'; n.style.whiteSpace = 'nowrap';
+    const v = document.createElement('span'); v.className = 'num'; v.textContent = `${vals[i].toLocaleString('ko-KR')}만 · 5월`;
+    r.append(a, im, n, v); rk.append(r);
+  });
+}
+[['raQm', 'q', -1], ['raQp', 'q', 1], ['raBm', 'b', -1], ['raBp', 'b', 1]].forEach(([id, k, dv]) => el(id).addEventListener('click', () => {
+  const a = room.alloc, nv = a[k] + dv; if (nv < 0 || (dv > 0 && a.q + a.b >= ALLOC_TOTAL)) return; a[k] = nv; renderRoom();
+}));
+el('roomReady').addEventListener('click', () => { room.ready = !room.ready; renderRoom(); });
+el('roomDemo').addEventListener('change', e => { room.demo = e.target.checked; renderRoom(); });
+el('roomLeave').addEventListener('click', () => { showFront('lobbyScreen'); renderLobby(); });
+el('roomCopy').addEventListener('click', async () => {
+  try { await navigator.clipboard.writeText(room.code); toast(`방 코드 ${room.code}를 복사했다.`); } catch (e) { toast(`방 코드: ${room.code}`); }
+});
+
+// 처음 화면: 저장된 닉네임이 있으면 '다시 왔군요', 없으면 닉네임 입력
+syncProfileUI(); renderEntry(false);
+
+/* ---------- 브금·효과음 (Capi-Rogue-final 방식: 경기 국면별 BGM + 클릭/다음 효과음) ---------- */
+const AUDIO_FILES = {
+  bgm: {
+    menu: 'audio/bgm_main.mp3',
+    boom: 'audio/bgm_boom.mp3',
+    growth: 'audio/bgm_growth.mp3',
+    stable: 'audio/bgm_stable.mp3',
+    contraction: 'audio/bgm_contraction.mp3',
+    recession: 'audio/bgm_recession.mp3',
+    tension: 'audio/bgm_tension.mp3',
+    decision: 'audio/bgm_decision.mp3',
+  },
+  sfx: {
+    click: 'audio/sfx_click.mp3',
+    next: 'audio/sfx_next.mp3',
+  },
+};
+const PHASE_BGM = ['boom', 'growth', 'stable', 'contraction', 'recession'];
+const SND = { master: 0.5, bgmOn: true, sfxOn: true, ...(store('capi.audio') || {}) };
+let bgmEl = null, bgmKey = null, unlocked = false;
+const bgmVol = () => SND.master * (pauses.has('user') || pauses.has('hidden') ? 0.35 : 1);
+
+function playBGM(key) {
+  if (!SND.bgmOn || !unlocked) { bgmKey = key; return; }
+  if (bgmEl && bgmKey === key && !bgmEl.paused) return;
+  if (bgmEl) { bgmEl.pause(); bgmEl = null; }
+  const src = AUDIO_FILES.bgm[key];
+  if (!src) return;
+  bgmEl = new Audio(src); bgmEl.loop = true; bgmEl.volume = bgmVol(); bgmKey = key;
+  bgmEl.play().catch(() => {});
+}
+function stopBGM() { if (bgmEl) { bgmEl.pause(); bgmEl = null; } }
+function playSFX(key) {
+  if (!SND.sfxOn || !unlocked) return;
+  const src = AUDIO_FILES.sfx[key]; if (!src) return;
+  const a = new Audio(src); a.volume = Math.min(1, SND.master * 0.9); a.play().catch(() => {});
+}
+// 합성 효과음: 파일 없이 Web Audio로 만든다 (구매·공세·새 가게·폐업·충격·이벤트·클리어·파산)
+// 음표: [주파수, 시작(초), 길이(초), 파형, 음량, 끝 주파수(선택)]
+const SYNTH = {
+  coin:     { gap: 0.12, notes: [[1319, 0, 0.06, 'square', 0.035], [1976, 0.05, 0.09, 'square', 0.03]] },
+  attack:   { notes: [[523, 0, 0.16, 'sawtooth', 0.07, 392], [523, 0.2, 0.16, 'sawtooth', 0.07, 392], [523, 0.4, 0.22, 'sawtooth', 0.07, 349]] },
+  open:     { notes: [[784, 0, 0.18, 'triangle', 0.12], [659, 0.18, 0.28, 'triangle', 0.12]] },
+  close:    { notes: [[392, 0, 0.14, 'triangle', 0.1], [523, 0.13, 0.14, 'triangle', 0.1], [784, 0.26, 0.24, 'triangle', 0.1]] },
+  shock:    { notes: [[110, 0, 0.35, 'sine', 0.22, 70], [330, 0.05, 0.2, 'triangle', 0.08], [247, 0.25, 0.3, 'triangle', 0.08]] },
+  event:    { notes: [[660, 0, 0.1, 'triangle', 0.1], [880, 0.11, 0.16, 'triangle', 0.1]] },
+  clear:    { notes: [[523, 0, 0.14, 'square', 0.06], [659, 0.14, 0.14, 'square', 0.06], [784, 0.28, 0.14, 'square', 0.06], [1047, 0.42, 0.45, 'square', 0.06]] },
+  bankrupt: { notes: [[392, 0, 0.25, 'sawtooth', 0.06], [349, 0.25, 0.25, 'sawtooth', 0.06], [311, 0.5, 0.25, 'sawtooth', 0.06], [262, 0.75, 0.7, 'sawtooth', 0.06, 196]] },
+};
+let actx = null; const synthLast = {};
+function playSynth(key) {
+  const def = SYNTH[key];
+  if (!def || !SND.sfxOn || !unlocked) return;
+  try {
+    if (!actx) { const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return; actx = new AC(); }
+    if (actx.state === 'suspended') actx.resume();
+    const now = actx.currentTime;
+    if (def.gap && now - (synthLast[key] ?? -9) < def.gap) return;   // 손님이 몰려도 동전 소리는 겹치지 않게
+    synthLast[key] = now;
+    for (const [f, t, d, type, v, f2] of def.notes) {
+      const o = actx.createOscillator(), g = actx.createGain(), t0 = now + t;
+      o.type = type; o.frequency.setValueAtTime(f, t0);
+      if (f2) o.frequency.exponentialRampToValueAtTime(f2, t0 + d);
+      g.gain.setValueAtTime(0.0001, t0);
+      g.gain.exponentialRampToValueAtTime(Math.max(0.0002, v * SND.master * 2), t0 + 0.01);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + d);
+      o.connect(g).connect(actx.destination); o.start(t0); o.stop(t0 + d + 0.02);
+    }
+  } catch (e) { /* 소리를 못 내도 게임은 계속 */ }
+}
+hooks.sfx = playSynth;
+// 지금 화면 상황에 맞는 BGM: 시작·결과 화면 / 결산 / 이벤트·경쟁사 공세 / 경기 국면
+function desiredBgm() {
+  if (!S || !el('startScreen').hidden || !el('report').hidden || frontOpen()) return 'menu';
+  if (!el('settleModal').hidden) return 'decision';
+  if (S.event || S.rivals.some(r => r.attackLeft > 0)) return 'tension';
+  return PHASE_BGM[S.phase] || 'stable';
+}
+function syncBgm() {
+  if (!SND.bgmOn) { stopBGM(); return; }
+  playBGM(desiredBgm());
+  if (bgmEl) bgmEl.volume = bgmVol();
+}
+function saveSnd() { store('capi.audio', { master: SND.master, bgmOn: SND.bgmOn, sfxOn: SND.sfxOn }); }
+
+// 브라우저는 첫 클릭 전 소리 재생을 막는다 → 첫 입력 때 켠다
+const unlockAudio = () => { if (unlocked) return; unlocked = true; syncBgm(); };
+window.addEventListener('pointerdown', unlockAudio, { capture: true });
+window.addEventListener('keydown', unlockAudio, { capture: true });
+
+// 버튼 효과음: 진행 버튼은 '다음', 나머지는 '클릭'
+const NEXT_BUTTONS = new Set(['btnStart', 'stOk', 'rpRetry', 'rpRandom', 'guideOk', 'entryGo', 'modeSolo', 'modeMulti', 'rmCreate', 'joinGo']);
+document.addEventListener('click', e => {
+  const b = e.target.closest('button');
+  if (!b || b.disabled || b.closest('#soundPanel')) return;
+  playSFX(NEXT_BUTTONS.has(b.id) ? 'next' : 'click');
+}, true);
+
+// 소리 설정 패널
+(() => {
+  const btn = el('btnSound'), panel = el('soundPanel');
+  const sync = () => {
+    el('sndBgm').checked = SND.bgmOn; el('sndSfx').checked = SND.sfxOn;
+    el('sndVol').value = Math.round(SND.master * 100); el('sndVolLabel').textContent = Math.round(SND.master * 100) + '%';
+    btn.textContent = SND.bgmOn || SND.sfxOn ? '소리' : '음소거';
+  };
+  btn.addEventListener('click', () => { const open = panel.hidden; panel.hidden = !open; btn.setAttribute('aria-expanded', String(open)); });
+  document.addEventListener('click', e => { if (!panel.hidden && !e.target.closest('.sound-wrap')) { panel.hidden = true; btn.setAttribute('aria-expanded', 'false'); } });
+  el('sndBgm').addEventListener('change', e => { SND.bgmOn = e.target.checked; saveSnd(); sync(); syncBgm(); });
+  el('sndSfx').addEventListener('change', e => { SND.sfxOn = e.target.checked; saveSnd(); sync(); });
+  el('sndVol').addEventListener('input', e => { SND.master = +e.target.value / 100; saveSnd(); sync(); if (bgmEl) bgmEl.volume = bgmVol(); });
+  sync();
+})();
+
+/* ---------- 루프 ---------- */
+let last = performance.now();
+function frame(now) {
+  const dt = Math.min(0.1, (now - last) / 1000); last = now;
+  let gdt = 0;
+  if (S && !S.ended && !isPaused()) {
+    const slow = S.event && S.event.ticksLeft != null ? 0.25 : 1;
+    gdt = dt * speed * slow;
+    acc += gdt;
+    const tickSec = SEC_DAY / TICKS;
+    while (acc >= tickSec && !S.ended && !isPaused()) { acc -= tickSec; engineTick(); }
+    S.dayFrac = clamp((S.tick + acc / tickSec) / TICKS, 0, 1);
+    if (S.event && S.event.ticksLeft != null) el('evTimer').style.width = clamp((S.event.ticksLeft - acc / tickSec) / TICKS * 100, 0, 100) + '%';
+  }
+  updateVisual(gdt);
+  draw();
+  hudT += dt; if (hudT > 0.12) { hudT = 0; updateHUD(); syncBgm(); }
+  requestAnimationFrame(frame);
+}
+syncSpeed();
+requestAnimationFrame(frame);
+
