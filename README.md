@@ -62,7 +62,7 @@ AI가 들어가는 자리는 네 곳이다. 키만 넣으면 모두 켜지고, �
 1. [supabase.com](https://supabase.com)에서 새 프로젝트를 만든다 (무료). 이미 있는 프로젝트를 써도 된다 — 테이블을 건드리지 않는다
 2. 프로젝트 → Project Settings → API (또는 API Keys)에서 **Project URL**과 **anon public 키**(새 화면에서는 **publishable 키**, `sb_publishable_…`)를 확인한다. `service_role`/secret 키는 쓰지 않는다
 3. Realtime 설정에서 "Allow public access"(공개 채널 허용)가 켜져 있는지 확인한다 (기본값은 켜짐)
-4. Vercel 프로젝트 → Settings → Environment Variables에 넣고 재배포한다 (로컬은 `.env.local`)
+4. Vercel 프로젝트 → Settings → Environment Variables에 넣고 재배포한다 (로컬은 `.env.local`). Environments는 **Production과 Preview 모두** 체크해야 PR 미리보기 주소에서도 멀티플레이가 열린다
    - `VITE_SUPABASE_URL` — 예: `https://abcd1234.supabase.co`
    - `VITE_SUPABASE_ANON_KEY` — anon 또는 publishable 키 (`VITE_SUPABASE_PUBLISHABLE_KEY` 이름도 읽는다)
 
