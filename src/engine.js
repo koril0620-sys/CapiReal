@@ -1053,13 +1053,17 @@ export function raiseEquity() {
 }
 
 /* ---------- 결과 ---------- */
+// 기업가치 = 순자산 + 오른 브랜드 + 품질·설비 투자액 일부 + 마지막 3개월 점유율이 공정 몫을 넘은 만큼 (판 중간에도 계산된다: 멀티플레이 순위판)
+export function companyValue() {
+  const me = S.me, capital = me.cash - me.debt - me.emerg;
+  const shareEnd = avg(S.months.slice(-3).map(r => r.rel ?? r.share));
+  const value = capital + Math.max(0, me.B - S.startB) * BAL.valueBrand + (me.book || 0) * BAL.valueBook + Math.max(0, shareEnd - 0.5) * BAL.valueShare;
+  const investorCut = (me.equity || 0) * Math.max(0, value);   // 투자 유치: 기업가치 중 투자자 지분
+  return { capital, value, investorCut };
+}
 export function evaluate() {
   const me = S.me, months = S.months, clear = S.ended === 'clear';
-  const capital = me.cash - me.debt - me.emerg;
-  const last3 = months.slice(-3).map(r => r.rel ?? r.share);
-  const shareEnd = avg(last3);
-  const value = capital + Math.max(0, me.B - S.startB) * BAL.valueBrand + (me.book || 0) * BAL.valueBook + Math.max(0, shareEnd - 0.5) * BAL.valueShare;
-  const investorCut = (me.equity || 0) * Math.max(0, value);   // 투자 유치: 마지막 기업가치 중 투자자 지분
+  const { capital, value, investorCut } = companyValue();
   const gain = value - investorCut - S.startCash;
   const grades = ['D', 'C', 'B', 'A', 'S'];
   // 등급은 운(시장)이 아니라 결정의 차이로 매긴다: 같은 시장·난도에서 가격 12,000원으로 아무것도 안 한 가게(기준선)와 비교
