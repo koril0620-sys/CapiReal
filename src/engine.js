@@ -301,6 +301,35 @@ export const PEVENTS = {
       { label: '무시한다', note: '0원 · 매우 위험', cost: 0, apply() { if (rand2() < 0.2) return '다행히 더 커지지 않았다.'; S.me.B = Math.max(0, S.me.B - 12); S.me.cash -= 3000000; return '불량 소식이 뉴스에 났다. 브랜드 −12, 배상 300만.'; } },
     ],
   },
+  rent: {
+    title: '건물주가 임대료 인상을 통보했다',
+    body: '재계약을 앞두고 건물주가 보증금을 올려 달라고 한다. 협상해 볼 수도 있고, 매장 일부를 돌려주고 버틸 수도 있다.',
+    def: 0, random: true,
+    options: [
+      { label: '그대로 재계약한다', note: '400만 · 확실', cost: 4000000, apply() { return '재계약을 마쳤다.'; } },
+      { label: '협상한다', note: '0원 · 대체로 잘 풀린다', cost: 0, apply() { if (rand2() < 0.6) return '건물주가 한발 물러섰다. 추가 비용 없음.'; S.me.cash -= 6000000; return '협상이 틀어져 더 비싸게 재계약했다. 600만 지출.'; } },
+      { label: '매장 일부를 반납한다', note: '0원 · 가게 매력 −3% (영구)', cost: 0, apply() { S.me.storeMod = Math.max(0.85, S.me.storeMod * 0.97); return '매장을 줄였다. 가게 매력 −3%.'; } },
+    ],
+  },
+  popup: {
+    title: '근처 공연장에서 대형 행사가 열린다',
+    body: '이번 주 근처 공연장에 큰 행사가 잡혔다. 임시 매대를 내면 지나가는 손님을 잡을 수 있지만 날씨가 변수다.',
+    def: 0, random: true,
+    options: [
+      { label: '평소대로 영업한다', note: '변화 없음', cost: 0, apply() {} },
+      { label: '임시 매대를 낸다', note: '250만 · 대체로 손님 증가', cost: 2500000, apply() { if (rand2() < 0.7) { addEffect({ key: 'popup', label: '행사장 임시 매대 · 내 가게 매력 +12%', meAttract: 1.12, days: 5 }); return '행사 손님이 몰렸다. 5일간 내 가게 매력 +12%.'; } S.me.B += 1; return '비가 와서 행사가 작아졌다. 브랜드 +1.'; } },
+    ],
+  },
+  poach: {
+    title: '경쟁사 숙련 직원이 이직하고 싶어 한다',
+    body: '옆 가게에서 오래 일한 직원이 우리 가게로 옮기고 싶다고 연락해 왔다. 데려오면 경쟁사에는 타격이지만 비용이 든다.',
+    def: 0, random: true,
+    options: [
+      { label: '거절한다', note: '변화 없음', cost: 0, apply() {} },
+      { label: '정식으로 채용한다', note: '300만 · 품질 +0.4', cost: 3000000, apply() { S.me.Q = Math.min(10, S.me.Q + 0.4); const lr = leadRival(); if (lr) lr.Q = Math.max(1, lr.Q - 0.3); return `숙련 직원이 합류했다. 품질 +0.4${lr ? `, ${lr.name} 품질 −0.3` : ''}.`; } },
+      { label: '성과급 조건으로 채용한다', note: '100만 · 반반', cost: 1000000, apply() { if (rand2() < 0.6) { S.me.Q = Math.min(10, S.me.Q + 0.2); return '조건에 합의했다. 품질 +0.2.'; } return '조건이 맞지 않아 결국 오지 않았다.'; } },
+    ],
+  },
 };
 export const RANDOM_EVENT_KEYS = Object.keys(PEVENTS).filter(k => PEVENTS[k].random);
 

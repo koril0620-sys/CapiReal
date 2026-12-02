@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>캐피로그 실시간 상점가</title>
+<title>캐피리얼 실시간 상점가</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Do+Hyeon&family=IBM+Plex+Sans+KR:wght@400;500;600&family=JetBrains+Mono:wght@400;600&display=swap">
@@ -179,9 +179,15 @@ kbd{font-family:var(--mono);font-size:11.5px;background:var(--panel-2);border:1p
 .ct-tag{display:inline-block;margin-left:6px;font-size:11px;font-weight:600;color:var(--muted);border:1px solid var(--line);border-radius:999px;padding:0 7px;vertical-align:2px}
 .ct-now{font-size:12px;color:var(--fg);background:var(--panel);border-radius:6px;padding:4px 8px}
 footer{color:var(--muted);font-size:12px;max-width:1180px;margin:4px auto 0}
+.mini-hud{display:none}
+@media (max-width:900px){.mini-hud{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;position:sticky;top:0;z-index:30;padding:8px 12px;background:rgba(26,34,50,.96);border:1px solid var(--line);border-radius:10px;font-size:12.5px;color:var(--muted);backdrop-filter:blur(4px)}.mini-hud b{color:var(--fg);font-size:13px}.mini-hud #mhDate{font-family:var(--display);color:var(--fg);font-size:15px}.mini-hud button{margin-left:auto;padding:3px 10px;font-size:12px}.mini-hud .neg{color:var(--bad)}}
+@media (hover:none),(max-width:720px){.kbd-help{display:none}}
 @media (prefers-reduced-motion:reduce){*{transition:none!important}}
 .sound-wrap{position:relative;display:inline-flex}
 .ai-box{display:grid;gap:8px;justify-items:start}
+.edge-box{display:grid;gap:8px;padding:12px 14px;border:1px solid var(--line);border-radius:10px;background:var(--panel-2)}
+.edge-head{display:flex;align-items:baseline;gap:10px;flex-wrap:wrap}.edge-head span{font-weight:600}.edge-head b{font-size:26px}
+.edge-box .pos{color:var(--good)}.edge-box .neg{color:var(--bad)}
 .ai-text{width:100%;box-sizing:border-box;background:var(--me-soft);border:1px solid rgba(240,180,76,.4);border-radius:10px;padding:10px 12px;font-size:13.5px;line-height:1.6;white-space:pre-wrap}
 .ai-text.err{background:var(--panel-2);border-color:var(--line);color:var(--muted)}
 .rv-ceo{display:flex;gap:10px;align-items:center;padding-bottom:8px;border-bottom:1px solid var(--line)}
@@ -316,7 +322,7 @@ footer{color:var(--muted);font-size:12px;max-width:1180px;margin:4px auto 0}
 <body>
 <div class="app">
   <header class="top">
-    <div class="brand"><b>캐피로그</b><span>실시간 시제품 · 12개월</span><span class="me-chip" id="meChip" hidden><img id="meChipImg" alt="" width="18" height="18"><b id="meChipName"></b> 사장</span></div>
+    <div class="brand"><b>캐피리얼</b><span>실시간 상점가 · 12개월</span><span class="me-chip" id="meChip" hidden><img id="meChipImg" alt="" width="18" height="18"><b id="meChipName"></b> 사장</span></div>
     <div class="clock">
       <span class="date" id="dateLabel">1월 1일차</span>
       <span class="dn day" id="dnChip">낮</span>
@@ -332,15 +338,18 @@ footer{color:var(--muted);font-size:12px;max-width:1180px;margin:4px auto 0}
       <button type="button" data-speed="4" aria-pressed="false">4×</button>
       <button type="button" id="btnLedger" style="min-width:60px">장부</button>
       <span class="sound-wrap">
-        <button type="button" id="btnSound" style="min-width:60px" aria-expanded="false" aria-controls="soundPanel">소리</button>
+        <button type="button" id="btnSound" style="min-width:60px" aria-expanded="false" aria-controls="soundPanel">설정</button>
         <div class="sound-panel" id="soundPanel" hidden>
           <label class="check"><input type="checkbox" id="sndBgm"> 배경음악</label>
           <label class="check"><input type="checkbox" id="sndSfx"> 효과음</label>
+          <label class="check"><input type="checkbox" id="sndCoin"> 판매음 (손님이 살 때 딩)</label>
           <label class="sound-vol"><span>음량</span><input type="range" id="sndVol" min="0" max="100" step="5" aria-label="음량"><span class="num" id="sndVolLabel">50%</span></label>
+          <label class="check"><input type="checkbox" id="optAutoSlow"> 공세·새 가게 개업 때 1배속으로 감속</label>
         </div>
       </span>
     </div>
   </header>
+  <div class="mini-hud" id="miniHud" aria-label="요약"><span id="mhDate"></span><span>현금 <b class="num" id="mhCash"></b></span><span>점유율 <b class="num" id="mhShare"></b></span><span title="파산선까지 여유">여유 <b class="num" id="mhMargin"></b></span><button type="button" class="ghost" id="mhPause">정지</button></div>
 
   <main class="grid">
     <section class="stage">
@@ -422,16 +431,18 @@ footer{color:var(--muted);font-size:12px;max-width:1180px;margin:4px auto 0}
         <h3>조언자</h3>
         <div class="who" id="advName">Analyst</div>
         <div id="advInfo" class="note" style="color:var(--fg)"></div>
+        <div class="ai-box"><button class="ghost" type="button" id="liveAiBtn">✨ 지금 상황 물어보기</button><div class="ai-text" id="liveAi" hidden></div></div>
+        <div class="note" id="aiStatus">AI 조언 연결 상태 확인 중…</div>
       </div>
     </aside>
   </main>
-  <footer>캡스톤 2 설계안의 권장값을 적용한 시제품이다. 하루 8초(1×, 낮 4초·밤 4초), 한 달 영업일 5일, 패배 판정과 결산은 월말, 뉴스·브리핑은 템플릿 문장이고, 월말 결산·결과 화면에서 조언자의 AI 조언을 따로 요청할 수 있다. 단축키: <kbd>Space</kbd> 정지 · <kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> 배속 · <kbd>←</kbd><kbd>→</kbd> 가격 · <kbd>L</kbd> 장부</footer>
+  <footer>하루는 1배속에서 8초(낮 4초·밤 4초), 한 달은 영업일 5일이다. 파산 판정과 결산은 월말에 한다.<span class="kbd-help"> 단축키: <kbd>Space</kbd> 정지 · <kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> 배속 · <kbd>←</kbd><kbd>→</kbd> 가격 · <kbd>L</kbd> 장부</span></footer>
 </div>
 
 <!-- 입장: 닉네임만 정하는 게스트 로그인 (기록은 이 브라우저에만) -->
 <div class="overlay entry-overlay" id="entryScreen">
   <div class="sheet entry">
-    <div class="entry-logo"><span class="entry-sign">캐피로그</span><small>실시간 상점가</small></div>
+    <div class="entry-logo"><span class="entry-sign">캐피리얼</span><small>실시간 상점가</small></div>
     <div id="entryWelcome" hidden>
       <div class="entry-me"><img id="entryMeImg" alt="" width="56" height="56"><div><div class="note">다시 왔군요</div><b id="entryMeName"></b><span class="note"> 사장님</span></div></div>
     </div>
@@ -491,7 +502,7 @@ footer{color:var(--muted);font-size:12px;max-width:1180px;margin:4px auto 0}
         <div class="chips" id="rmDiff"></div>
         <div class="field-label">시장</div>
         <div class="chips" id="rmMarket"></div>
-        <input class="text-in num-in" id="rmSeed" inputmode="numeric" value="1024" hidden aria-label="시장 번호">
+        <input class="text-in num-in" id="rmSeed" inputmode="numeric" maxlength="6" value="1024" hidden aria-label="시장 번호 (숫자만)">
         <label class="check"><input type="checkbox" id="rmPublic" checked> 공개 방 목록에 보이기</label>
         <button class="primary" type="button" id="rmCreate">방 만들기</button>
       </section>
@@ -555,7 +566,7 @@ footer{color:var(--muted);font-size:12px;max-width:1180px;margin:4px auto 0}
   <div class="sheet">
     <div class="sheet-top"><button class="link-btn" type="button" id="startBack">← 모드 선택</button><div class="me-mini" id="startMe"></div></div>
     <div>
-      <h2>캐피로그 · 실시간 상점가</h2>
+      <h2>캐피리얼 · 실시간 상점가</h2>
       <p class="hero-sub">같은 거리의 경쟁사 뉴웨이브 상사와 12개월을 버틴다. 가격·품질·브랜드를 바꾸면 손님 흐름이 바로 달라지고, 투자 효과는 몇 주 뒤에 도착한다. 몇 달 뒤부터 새 경쟁사가 거리에 들어오고, 문을 닫는 가게 자리에는 더 강한 가게가 들어온다. 어떤 전략이 맞는지는 알려주지 않는다.</p>
     </div>
     <div><h4>난도</h4><div class="opts" id="optDiff"></div><div class="rv-preview" id="rvPreview"></div></div>
@@ -571,7 +582,7 @@ footer{color:var(--muted);font-size:12px;max-width:1180px;margin:4px auto 0}
     <div class="row-end" style="justify-content:space-between">
       <div class="seed">
         <div class="seg-toggle" role="group" aria-label="시장 고르기"><button type="button" class="ghost" id="mkNum" aria-pressed="true">번호로 고르기</button><button type="button" class="ghost" id="mkRand" aria-pressed="false">랜덤 시장</button></div>
-        <span id="seedNumBox" class="seed"><label for="seedIn" class="note">시장 번호(시드)</label><input id="seedIn" inputmode="numeric" value="1024"><button class="ghost" type="button" id="seedRnd">무작위</button></span>
+        <span id="seedNumBox" class="seed"><label for="seedIn" class="note">시장 번호(시드)</label><input id="seedIn" inputmode="numeric" maxlength="6" value="1024"><button class="ghost" type="button" id="seedRnd">무작위</button></span>
         <span id="seedRandNote" class="note" hidden>시작할 때 새 시장이 뽑힌다. 끝나면 번호를 알려 준다.</span>
       </div>
       <button class="primary" type="button" id="btnStart">영업 시작</button>
@@ -603,6 +614,7 @@ footer{color:var(--muted);font-size:12px;max-width:1180px;margin:4px auto 0}
     <div class="timer" id="evTimerWrap" hidden><i id="evTimer" style="width:100%"></i></div>
     <div class="note" id="evTimerNote" hidden>0.25배속으로 시간이 흐른다. 하루 안에 고르지 않으면 무대응으로 처리된다.</div>
     <div class="opts" id="evOpts"></div>
+    <div class="ai-box"><button class="ghost" type="button" id="evAiBtn">✨ 조언자에게 선택지 비교 듣기</button><div class="ai-text" id="evAi" hidden></div></div>
   </div>
 </div>
 
@@ -632,6 +644,7 @@ footer{color:var(--muted);font-size:12px;max-width:1180px;margin:4px auto 0}
 <div class="overlay" id="report" hidden>
   <div class="sheet" style="width:min(900px,100%)">
     <div class="result-head"><div class="grade" id="rpGrade">B</div><div style="display:grid;gap:4px;min-width:0"><h2 id="rpTitle">12개월 생존</h2><div class="note" id="rpSub"></div></div></div>
+    <div class="edge-box" id="rpEdge"></div>
     <div><h4>한 판의 흐름</h4><svg class="chart" id="rpChart" viewBox="0 0 680 318" role="img" aria-label="월별 순자산과 점유율"></svg></div>
     <div><h4>눈에 띄는 기록</h4><ul class="facts" id="rpFacts"></ul></div>
     <div class="rv-ceo rv-ceo-report" id="rpRival"><img id="rpRivalImg" alt="" width="40" height="40"><div><b id="rpRivalName"></b><div class="rv-quote" id="rpRivalQuote"></div></div></div>
