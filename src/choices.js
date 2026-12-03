@@ -1,17 +1,21 @@
 /* 경영 선택지 화면: 판촉 행사 · 영업시간·인력 · 상품 구성 · 자금 조달 · 월초 경영 방침
    규칙은 모두 engine.js에 있다. 여기서는 버튼을 만들고 상태를 보여 주기만 한다.
-   (main.js는 initChoices · renderChoices · renderPolicy 세 함수만 부른다) */
+   (main.js는 initChoices · renderChoices · renderPolicy · renderReview · choicesState만 부른다) */
 import {
-  S, POLICIES, HOURS, LINES, PROMOS, FUNDS, LINE_COST, LINE_CD, CREDIT,
-  setPolicy, setHours, setLine, startPromo, promoActive, policyLoan, raiseEquity, equityOffer, fmtM, locked,
+  S, D, POLICIES, HOURS, LINES, PROMOS, FUNDS, LINE_COST, LINE_CD, CREDIT,
+  setPolicy, setHours, setLine, startPromo, promoActive, policyLoan, raiseEquity, equityOffer, fmtM, creditLimit, choicesReview, myPrice,
 } from './engine.js';
 
-let ctx = null;
+let ctx = null, plArmed = 0;
 const mk = (tag, props = {}, kids = []) => { const e = document.createElement(tag); Object.assign(e, props); for (const k of kids) e.append(k); return e; };
 
 const CSS = `
 #choiceCard{grid-column:1/-1}
 #choiceCard .ch-grid{display:grid;grid-template-columns:1.2fr 1fr 1fr;gap:12px}
+#choiceCard .ch-policy{grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;border-top:1px solid var(--line);padding-top:8px}
+#choiceCard .ch-policy h4{margin:0}
+#rpChoices{margin-top:10px}
+#rpChoices ul{margin:4px 0 0;padding-left:18px;display:grid;gap:3px}
 #choiceCard h4{margin:0 0 6px;font-size:12.5px;color:var(--muted);font-weight:600}
 #choiceCard .ch-note{margin-top:5px;min-height:2.6em;line-height:1.35}
 #choiceCard .btns .btn{flex:1 1 30%}
@@ -53,6 +57,7 @@ export function initChoices(c) {
       mk('div', {}, [mk('h4', { textContent: '판촉 행사' }), promoBtns, mk('div', { className: 'note ch-note', id: 'promoNote' })]),
       mk('div', {}, [mk('h4', { textContent: '영업시간 · 인력' }), chips('hoursChips', HOURS, k => act(() => setHours(k))), mk('div', { className: 'note ch-note', id: 'hoursNote' })]),
       mk('div', {}, [mk('h4', { textContent: `상품 구성 · 바꿀 때 ${fmtM(LINE_COST)}` }), chips('lineChips', LINES, k => act(() => setLine(k))), mk('div', { className: 'note ch-note', id: 'lineNote' })]),
+      mk('div', { className: 'ch-policy' }, [mk('h4', { textContent: '이번 달 경영 방침' }), chips('policyChipsCard', POLICIES, k => act(() => setPolicy(k))), mk('span', { className: 'note', id: 'policyNoteCard' })]),
     ]),
   ]);
   el('controls').insertBefore(card, el('lockveil'));
@@ -60,7 +65,14 @@ export function initChoices(c) {
   // ⑥ 자금 조달: 은행 대출 버튼 옆에
   const fundBox = el('btnRepay').parentElement;
   const pl = mk('button', { className: 'btn', type: 'button', id: 'btnPolicyLoan' }, [mk('span', { textContent: `${FUNDS.policy.name} ${fmtM(FUNDS.policy.amount)}` }), mk('small', { id: 'policyLoanNote' })]);
-  pl.title = FUNDS.policy.desc; pl.addEventListener('click', () => act(policyLoan));
+  pl.title = FUNDS.policy.desc;
+  pl.addEventListener('click', () => {
+    // 무차입 계약 중이면 은행 대출처럼 한 번 더 누르게 한다 (정책자금도 빚이라 계약이 깨진다)
+    if (S && S.cfg.contract === 'nodebt' && !S.me.everBorrowed && !S.ended && Date.now() > plArmed) {
+      plArmed = Date.now() + 3000; el('policyLoanNote').textContent = '한 번 더 누르면 대출 · 무차입 계약 실패'; return;
+    }
+    plArmed = 0; act(policyLoan);
+  });
   const eq = mk('button', { className: 'btn', type: 'button', id: 'btnEquity' }, [mk('span', { id: 'equityLabel', textContent: FUNDS.equity.name }), mk('small', { id: 'equityNote' })]);
   eq.title = FUNDS.equity.desc;
   let eqArmed = 0;
@@ -75,7 +87,8 @@ export function initChoices(c) {
   const sheet = el('stOk').closest('.sheet'), foot = el('stOk').closest('.row-end');
   const pbox = mk('div', { id: 'stPolicyBox' }, [
     mk('h4', { textContent: '다음 달 경영 방침 · 한 달에 한 번' }),
-    chips('policyChips', POLICIES, k => { if (locked()) return ctx.toast('이 난도에서는 정지 중에 결정할 수 없다.'); const err = setPolicy(k); if (err) ctx.toast(err); renderPolicy(); ctx.updateHUD(); }),
+    // 결산 창은 어느 난도에서나 멈춘 채 고르는 자리라 정지 잠금을 걸지 않는다
+    chips('policyChips', POLICIES, k => { if (!S || S.ended) return; const err = setPolicy(k); if (err) ctx.toast(err); renderPolicy(); ctx.updateHUD(); }),
     mk('div', { className: 'note', id: 'policyNote' }),
   ]);
   sheet.insertBefore(pbox, foot);
@@ -110,10 +123,40 @@ export function renderChoices() {
   press(el('lineChips'), me.line || 'standard');
   el('lineChips').querySelectorAll('button').forEach(b => { b.disabled = b.dataset.key !== (me.line || 'standard') && (lwait > 0 || me.cash < LINE_COST); });
   el('lineNote').textContent = `${ln.desc} ${ln.short}.` + (lwait > 0 ? ` ${lwait}일 뒤에 다시 바꿀 수 있다.` : '');
+  // 경영 방침 (카드 쪽: 한 달에 한 번, 결산 창에서 고른 것과 같은 규칙)
+  const pol = POLICIES[me.policy] || POLICIES.balance, polUsed = me.policyM === S.months.length;
+  press(el('policyChipsCard'), me.policy || 'balance');
+  el('policyChipsCard').querySelectorAll('button').forEach(b => { b.disabled = polUsed && b.dataset.key !== (me.policy || 'balance'); });
+  el('policyNoteCard').textContent = `${pol.short}.` + (polUsed ? ' 이번 달은 정했다 · 다음 결산 때 다시 고른다.' : ' 한 달에 한 번 바꿀 수 있다.');
+  // 은행 대출 안내: 정책자금은 은행 한도와 따로 센다
+  const soft = Math.min(me.soft || 0, me.debt);
+  if (soft > 0) el('loanNote').textContent = `신용 ${CREDIT[me.credit].g} · 은행 ${fmtM(me.debt - soft)}/${fmtM(creditLimit())} · 월 ${((0.01 + D().rateAdd / 12) * 100).toFixed(2)}% · 정책자금 ${fmtM(soft)} 따로`;
   // 자금 조달
   el('btnPolicyLoan').disabled = !!me.softUsed || me.credit >= 2;
-  el('policyLoanNote').textContent = me.softUsed ? `받음 · 남은 정책자금 ${fmtM(Math.min(me.soft || 0, me.debt))}` : me.credit >= 2 ? `신용 ${CREDIT[me.credit].g} · B 이상만 가능` : `월 ${(FUNDS.policy.rate * 100).toFixed(1)}% · 한 판에 한 번`;
+  if (Date.now() > plArmed) el('policyLoanNote').textContent = me.softUsed ? `받음 · 남은 정책자금 ${fmtM(Math.min(me.soft || 0, me.debt))}` : me.credit >= 2 ? `신용 ${CREDIT[me.credit].g} · B 이상만 가능` : `월 ${(FUNDS.policy.rate * 100).toFixed(1)}% · 한 판에 한 번`;
   const capital = me.cash - me.debt - me.emerg;
   el('btnEquity').disabled = !!me.equity || capital < 20000000;
   el('equityNote').textContent = me.equity ? `지분 ${Math.round(me.equity * 100)}% 넘김 · 마지막 기업가치에서 떼어 간다` : capital < 20000000 ? '순자산 2,000만 이상이어야 한다' : `${fmtM(equityOffer())} 받고 지분 20% · 갚지 않음`;
+}
+
+// AI 조언에 넘기는 새 선택지 상태
+export function choicesState() {
+  if (!S) return null;
+  const me = S.me, pr = promoActive();
+  return {
+    policy: (POLICIES[me.policy] || POLICIES.balance).name, hours: (HOURS[me.hours] || HOURS.normal).name, productLine: (LINES[me.line] || LINES.standard).name,
+    promotion: pr ? `${PROMOS[pr.promo].name} ${pr.until - S.g}일 남음` : null, sellingPriceNow: myPrice(),
+    policyLoan_man: Math.round(Math.min(me.soft || 0, me.debt) / 10000), investorStake: me.equity ? Math.round(me.equity * 100) + '%' : null,
+  };
+}
+// 결과 화면: 새 선택지가 어땠는지 (rpBrief 아래)
+export function renderReview() {
+  if (!S || !ctx) return;
+  const brief = ctx.el('rpBrief'); if (!brief) return;
+  let box = document.getElementById('rpChoices');
+  if (!box) { box = mk('div', { id: 'rpChoices', className: 'note' }); brief.after(box); }
+  const lines = choicesReview();
+  box.hidden = !lines.length; box.innerHTML = '';
+  if (!lines.length) return;
+  box.append(mk('b', { textContent: '경영 선택 돌아보기' }), mk('ul', {}, lines.map(t => mk('li', { textContent: t }))));
 }

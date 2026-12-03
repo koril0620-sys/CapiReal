@@ -104,3 +104,30 @@ test('새 선택지 상태도 저장·복원된다', () => {
   for (const k of ['policy', 'hours', 'line', 'soft', 'promoAt', 'lineAt']) assert.deepEqual(s2.me[k], S.me[k], k);
   assert.ok(s2.effects.some(e => e.promo === 'coupon'));
 });
+
+test('맞대응 할인은 상대 공세가 끝나는 날 같이 끝난다', () => {
+  const S = fresh();
+  E.startAttack(S.main, 0.7, 5, '파격 할인 30%');
+  E.resolveEvent(0, false);
+  for (let d = 0; d < 6; d++) {
+    runDays(1);
+    if (S.main.attackLeft === 0) assert.equal(E.myPrice(), S.me.price, `공세 끝난 뒤 ${d + 1}일차에도 할인 중`);
+  }
+});
+
+test('판촉 할인과 맞대응 할인은 겹치지 않고 큰 쪽만 적용된다', () => {
+  const S = fresh();
+  E.startPromo('sale');
+  E.startAttack(S.main, 0.7, 5, '파격 할인 30%'); E.resolveEvent(0, false);
+  assert.equal(E.myPrice(), Math.round(S.me.price * 0.7));
+});
+
+test('결과 돌아보기: 판촉·방침·투자 유치를 숫자로 돌려준다', () => {
+  const S = fresh();
+  runDays(4); E.startPromo('coupon'); E.raiseEquity();
+  runDays(E.DPM); E.setPolicy('growth'); runDays(E.DPM);
+  const lines = E.choicesReview();
+  assert.ok(lines.some(t => t.startsWith("판촉 '단골 쿠폰'")), lines.join('\n'));
+  assert.ok(lines.some(t => t.startsWith('경영 방침별')), lines.join('\n'));
+  assert.ok(lines.some(t => t.startsWith('투자 유치')), lines.join('\n'));
+});
