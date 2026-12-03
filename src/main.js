@@ -4,8 +4,8 @@ import {
 } from './engine.js';
 import { GATE_WAIT_MS, RoomSession, makeCode, startCheck, waitingFor, watchLobby } from './multi.js';
 import { mpKey, mpMode, mpTransport } from './net.js';
-import { myPrice, myCostMul } from './engine.js';
-import { initChoices, renderChoices, renderPolicy } from './choices.js';
+import { myPrice, myCostMul, choicesReview } from './engine.js';
+import { initChoices, renderChoices, renderPolicy, renderReview, choicesState } from './choices.js';
 
 const $ = s => document.querySelector(s);
 
@@ -692,7 +692,7 @@ const aiFail = msg => msg.includes('NO_KEY') || msg.includes('NO_SERVER') || msg
 function stateNow() {
   const me = S.me, capital = me.cash - me.debt - me.emerg;
   return { difficulty: DIFF[S.cfg.diff].name, date: dateLabel(S.g), phase: PHASES[S.phase].name, cash_man: man(me.cash), netWorth_man: man(capital), debt_man: man(me.debt + me.emerg),
-    marginToBankruptcy_man: man(capital - bankruptLine()), creditGrade: CREDIT[me.credit].g, myPrice: me.price, myQuality: +me.Q.toFixed(1), myBrand: Math.round(me.B), shareToday: Math.round((S.lastShare ?? 0.5) * 100), storesOnStreet: openCount() };
+    marginToBankruptcy_man: man(capital - bankruptLine()), creditGrade: CREDIT[me.credit].g, myPrice: me.price, myQuality: +me.Q.toFixed(1), myBrand: Math.round(me.B), shareToday: Math.round((S.lastShare ?? 0.5) * 100), storesOnStreet: openCount(), choices: choicesState() };
 }
 function eventPayload() {
   const ev = PEVENTS[S.event.key];
@@ -721,7 +721,7 @@ function monthPayload(row) {
     share: Math.round(row.share * 100), prevShare: S.months[row.m - 2] ? Math.round(S.months[row.m - 2].share * 100) : null,
     myAvgPrice: Math.round(row.price), rivalAvgPrice: Math.round(row.rp), myQuality: +row.Q.toFixed(1), rivalQuality: +row.rvQ.toFixed(1), myBrand: Math.round(row.B), rivalBrand: Math.round(row.rvB),
     bankruptcyLine_man: man(bankruptLine()), marginToBankruptcy_man: man(row.margin), emergencyLoan: row.emerg, creditGrade: CREDIT[S.me.credit].g,
-    events: S.log.filter(x => x.g >= from && x.g <= to).map(x => x.text).slice(-12),
+    events: S.log.filter(x => x.g >= from && x.g <= to).map(x => x.text).slice(-12), choices: choicesState(),
   };
 }
 function finalPayload(r) {
@@ -731,7 +731,7 @@ function finalPayload(r) {
     startCash_man: man(S.startCash), finalNetWorth_man: man(r.capital), companyValue_man: man(r.value), vsUntouchedStore_man: man(r.edge), avgShare: Math.round(r.shareAvg * 100),
     months: S.months.map(x => ({ m: x.m, phase: PHASES[x.phase].name, op_man: man(x.op), netWorth_man: man(x.capital), share: Math.round(x.share * 100), price: Math.round(x.price), rivalPrice: Math.round(x.rp), marginToBankruptcy_man: man(x.margin) })),
     competitionStage: S.tier, entrants: S.entries.map(e => `${dateLabel(e.g)} ${e.name} 개업`), closed: S.gone.filter(r => r.closedAt != null).map(r => `${dateLabel(r.closedAt)} ${r.name} 폐업`),
-    attacks: S.attacks.length, decisions: S.decisions.slice(-20).map(x => `${dateLabel(x.g)} ${x.text}`),
+    attacks: S.attacks.length, decisions: S.decisions.slice(-20).map(x => `${dateLabel(x.g)} ${x.text}`), choicesReview: choicesReview(), investorCut_man: man(r.investorCut || 0),
   };
 }
 function wireAi(btnId, boxId, getPayload, kind, fallback) {
@@ -796,6 +796,7 @@ function showReport() {
   if (firstInv) facts.push(`첫 투자 시점: ${dateLabel(firstInv.g)} (${firstInv.text}).`);
   const ul = el('rpFacts'); ul.innerHTML = ''; facts.forEach(f => { const li = document.createElement('li'); li.textContent = f; ul.append(li); });
   el('rpBrief').textContent = briefing(r, attD, calm, mg);
+  renderReview();
   const spk = (S.say && rivalById(S.say.who)) || S.main;
   el('rpRivalImg').src = spk.ceo.img; el('rpRivalName').textContent = `${spk.name} 대표 ${spk.ceo.name}`; el('rpRivalName').style.color = spk.colors.sign;
   el('rpRivalQuote').textContent = S.say ? `“${S.say.text}”` : '';

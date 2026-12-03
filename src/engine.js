@@ -235,7 +235,9 @@ export function mySegMod() {
 }
 export const myAttractMul = () => effMul('meAttract') * S.me.storeMod * (myPolicy().attract || 1) * (myHours().attract || 1);
 export const myCostMul = () => (myPolicy().costMul || 1) * (myLine().costMul || 1);
-export const myPrice = () => Math.round(S.me.price * effMul('priceMul'));
+// 할인은 겹치지 않는다: 판촉 할인과 맞대응 할인이 같이 걸리면 큰 쪽 하나만 적용
+export const priceCut = () => S.effects.reduce((m, e) => Math.min(m, e.priceMul ?? 1), 1);
+export const myPrice = () => Math.round(S.me.price * priceCut());
 export const bankruptLine = () => S.cfg.bkLine ?? BANKRUPT_LINE;
 /* 경영 계약 효과 */
 export const hasC = c => S && S.cfg.contract === c;
@@ -394,9 +396,11 @@ PEVENTS.counter = {
   get body() { const e = S.event || {}; return `${evRv().name}${josa(evRv().name, '이', '가')} ${e.days || 5}일 동안 값을 ${Math.round((1 - (e.mult || 0.85)) * 100)}% 내린다. 똑같이 내리면 손님은 지키지만 둘 다 덜 남는다(가격 전쟁). 버티면 마진은 지키고 가격에 예민한 손님을 잠시 내준다. 가격 말고 다른 무기로 맞설 수도 있다.`; },
   def: 1,
   options: [
-    { get label() { return `맞대응 할인 ${Math.round((1 - ((S.event && S.event.mult) || 0.85)) * 100)}%`; }, note: '공세 기간만 · 손님은 지키고 마진은 깎인다 · 상대 공세가 짧아진다', cost: 0,
-      apply() { const e = S.event, rv = evRv(); addEffect({ key: 'counter', label: `맞대응 할인 · 판매가 −${Math.round((1 - e.mult) * 100)}%`, priceMul: e.mult, days: e.days });
-        if (rv && rv.attackLeft > 2) rv.attackLeft -= 2; return `똑같이 값을 내렸다. ${rv ? rv.name + josa(rv.name, '은', '는') : '상대는'} 공세가 안 먹히자 2일 일찍 접을 기세다.`; } },
+    { get label() { return `맞대응 할인 ${Math.round((1 - ((S.event && S.event.mult) || 0.85)) * 100)}%`; }, note: '상대 공세가 끝나면 같이 끝 · 손님은 지키고 마진은 깎인다 · 상대 공세가 2일 짧아진다 · 판촉 할인과는 큰 쪽만 적용', cost: 0,
+      apply() { const e = S.event, rv = evRv();
+        if (rv && rv.attackLeft > 2) rv.attackLeft -= 2;
+        // 내 할인은 상대 공세가 끝나는 날 같이 끝난다 (endDay에서도 공세가 끝나면 지운다)
+        addEffect({ key: 'counter', who: rv && rv.id, label: `맞대응 할인 · 판매가 −${Math.round((1 - e.mult) * 100)}%`, priceMul: e.mult, days: rv && rv.attackLeft > 0 ? rv.attackLeft : e.days }); return `똑같이 값을 내렸다. ${rv ? rv.name + josa(rv.name, '은', '는') : '상대는'} 공세가 안 먹히자 2일 일찍 접을 기세다.`; } },
     { label: '버틴다', note: '0원 · 마진 유지 · 알뜰형 손님을 잠시 내준다', cost: 0, apply() { return '가격을 지키며 공세가 끝나길 기다린다.'; } },
     { label: '차별화 광고', note: '300만 · 브랜드 +3 · 품질형·유행형 손님 +15%', cost: 3000000,
       apply() { const e = S.event; S.me.B += 3; addEffect({ key: 'counterAd', label: '차별화 광고 · 품질형·유행형 매력 +15%', seg: { quality: 1.15, trend: 1.15 }, days: (e.days || 5) + 3 }); return '가격 대신 "우리 물건이 낫다"로 맞섰다. 브랜드 +3.'; } },
@@ -642,7 +646,7 @@ export function engineTick() {
   const sM = shareOf(0), uM = units[0];
   const shockCost = effMul('cost'), shockCostMe = me.locked ? effMul('cost', e => e.key !== 'rawUp' && e.key !== 'fxUp') : shockCost;
   const cM = unitCost(me.Q - me.freeQ) * me.supplier * me.costMod * shockCostMe * myCostMul() * effMul('unitMul');
-  me.cash += uM * (myP - cM);
+  me.cash += uM * (myP - cM); S.dayGP = (S.dayGP || 0) + uM * (myP - cM);
   const xf = extraFixedRate() / (DPM * TICKS); me.cash -= xf; m.xFixed = (m.xFixed || 0) + xf;
   let uR = 0, rRev = 0, rVar = 0;
   S.dayU.all += total; S.dayU.me += uM;
@@ -670,8 +674,8 @@ export function engineTick() {
 export function endDay() {
   const me = S.me;
   const n = (S.dayN || TICKS * openCount()) / TICKS, share = S.dayShare / TICKS;
-  S.days.push({ g: S.g, share, rel: relShare(share, n), n, cash: me.cash, price: me.price, rp: rivalPrice(), phase: S.phase, att: S.rivals.some(r => r.attackLeft > 0) });
-  S.dayShare = 0; S.dayN = 0;
+  S.days.push({ g: S.g, share, rel: relShare(share, n), n, cash: me.cash, price: me.price, rp: rivalPrice(), phase: S.phase, att: S.rivals.some(r => r.attackLeft > 0), gp: S.dayGP || 0, u: S.dayU.me });
+  S.dayShare = 0; S.dayN = 0; S.dayGP = 0;
   // 단골 비중: 그날 많이 판 가게일수록 단골이 쌓인다 (멤버십 중이면 내 단골이 덜 빠진다)
   const dayAll = S.dayU.all, opn = openRivals();
   if (dayAll > 0) {
@@ -685,12 +689,12 @@ export function endDay() {
     rv.lastDayShare = rv.dayShare / TICKS; rv.dayShare = 0; rv.dayU = 0;
     rv.hist = (rv.hist || []).concat(rv.lastDayShare).slice(-3);
     rv.shownP = priceOf(rv);
-    if (rv.attackLeft > 0) { rv.attackLeft--; if (rv.attackLeft === 0) { rv.mult = 1; news(`${rv.name}의 할인 공세가 끝났다.`, 'rival'); } }
+    if (rv.attackLeft > 0) { rv.attackLeft--; if (rv.attackLeft === 0) { rv.mult = 1; news(`${rv.name}의 할인 공세가 끝났다.`, 'rival'); endCounter(rv); } }
     if (rv.cooldown > 0) rv.cooldown--;
   }
   S.shownRp = rivalPrice();
   // 프리미엄 브랜드: 경쟁사 평균가보다 싸게 판 날은 고급 이미지가 깎인다
-  if (hasC('premium') && openRivals().length && me.price < rivalPrice()) {
+  if (hasC('premium') && openRivals().length && myPrice() < rivalPrice()) {
     me.B = Math.max(0, me.B - 0.4);
     if (!S.premWarn) { S.premWarn = true; news('프리미엄 브랜드 계약: 경쟁사보다 싸게 팔아 고급 이미지가 깎이고 있다 (하루 브랜드 −0.4).', 'bad'); hooks.toast?.('프리미엄 이미지가 깎이는 중 — 경쟁사 평균가보다 싸다'); }
   } else S.premWarn = false;
@@ -711,6 +715,12 @@ export function endDay() {
   hooks.day?.();
 }
 
+// 상대 공세가 끝나거나(폐업·자금난 포함) 멈추면 내 맞대응 할인도 같이 끝낸다
+export function endCounter(rv) {
+  const had = S.effects.some(e => e.key === 'counter' && e.who === rv.id);
+  S.effects = S.effects.filter(e => !(e.key === 'counter' && e.who === rv.id));
+  if (had) news('상대 공세가 끝나 맞대응 할인도 거뒀다.', 'me');
+}
 export function startAttack(rv, mult, days, label, quiet) {
   if (!quiet) rivalSay(mult <= 0.7 ? 'attack30' : 'attack15', rv);
   rv.mult = mult; rv.attackLeft = days; rv.cooldown = days + 10; rv.label = label;
@@ -734,7 +744,7 @@ export function decideOne(rv, last) {
   const pend = kind => S.pending.some(p => p.who === rv.id && (!kind || p.kind === kind));
   const say = key => rivalSay(key, rv);
   if (rv.cash < 0) {
-    if (!rv.retrench) { rv.retrench = true; rv.attackLeft = 0; rv.mult = 1; rv.base = Math.min(rv.cap + 500, Math.round(rv.base * 1.05 / 100) * 100); news(`${iga(rv.name)} 자금난으로 공세를 멈추고 가격을 올렸다.`, 'rival'); say('retrench'); }
+    if (!rv.retrench) { rv.retrench = true; rv.attackLeft = 0; rv.mult = 1; endCounter(rv); rv.base = Math.min(rv.cap + 500, Math.round(rv.base * 1.05 / 100) * 100); news(`${iga(rv.name)} 자금난으로 공세를 멈추고 가격을 올렸다.`, 'rival'); say('retrench'); }
     return;
   }
   rv.retrench = false;
@@ -760,7 +770,7 @@ export function decideOne(rv, last) {
   if (S.g - rv.lastAdj < DPM) return;
   if (S.phase >= 3 && rv.base > rv.floor) { rv.base = Math.round(rv.base * 0.97 / 100) * 100; rv.lastAdj = S.g; news(`${iga(rv.name)} 기본 가격을 ${fmtWon(rv.base)}으로 내렸다.`, 'rival'); say('priceDown'); return; }
   if (S.phase <= 1 && rvRel > 0.5 && rv.base < rv.cap) { rv.base = Math.round(rv.base * 1.03 / 100) * 100; rv.lastAdj = S.g; news(`${iga(rv.name)} 기본 가격을 ${fmtWon(rv.base)}으로 올렸다.`, 'rival'); say('priceUp'); return; }
-  if (me.price < rv.base * 0.9 && rvRel < 0.45 && rv.style !== 'premium') { rv.base = Math.max(rv.floor - 1500, Math.round((rv.base + me.price) / 2 / 100) * 100); rv.lastAdj = S.g; news(`${iga(rv.name)} 가격을 ${fmtWon(rv.base)}으로 맞췄다.`, 'rival'); say('priceMatch'); }
+  if (myPrice() < rv.base * 0.9 && rvRel < 0.45 && rv.style !== 'premium') { rv.base = Math.max(rv.floor - 1500, Math.round((rv.base + myPrice()) / 2 / 100) * 100); rv.lastAdj = S.g; news(`${iga(rv.name)} 가격을 ${fmtWon(rv.base)}으로 맞췄다.`, 'rival'); say('priceMatch'); }
 }
 
 /* 새 경쟁사: 빈 자리(또는 폐업한 자리)에 공사 → 3일 뒤 개업. 들어올 때마다 경쟁 단계가 오른다 */
@@ -789,7 +799,7 @@ export function openEntrant(slot) {
   hooks.slow('새 경쟁사 개업: 1배속으로 감속했다.');
 }
 export function bankruptRival(rv) {
-  rv.state = 'closed'; rv.attackLeft = 0; rv.mult = 1; rv.closedAt = S.g;
+  rv.state = 'closed'; rv.attackLeft = 0; rv.mult = 1; rv.closedAt = S.g; endCounter(rv);
   S.pending = S.pending.filter(p => p.who !== rv.id);
   news(`${iga(rv.name)} 자금난을 버티지 못하고 문을 닫았다.`, 'good');
   hooks.toast?.(`🔒 ${rv.name} 폐업 — 곧 그 자리에 새 가게가 들어온다`); hooks.sfx?.('close');
@@ -894,6 +904,7 @@ export function endMonth() {
     segShare: Object.fromEntries(SEGS.map(sg => [sg.key, m.seg[sg.key].all > 0 ? m.seg[sg.key].me / m.seg[sg.key].all : 0])),
     segMix: Object.fromEntries(SEGS.map(sg => [sg.key, m.visitors > 0 ? m.seg[sg.key].visit / m.visitors : 0])), price: m.priceSum / m.ticks, rp: m.rpSum / m.ticks, phase: prev, next: S.phase, margin: capital - bankruptLine(), Q: me.Q, B: me.B, rvQ: lead.Q, rvB: lead.B, emerg: m.emerg };
   row.deposit = m.deposit || 0;
+  row.policy = me.policy || 'balance'; row.hours = me.hours || 'normal'; row.line = me.line || 'standard';
   S.months.push(row);
   contractMilestones(row);
   S.mon = blankMon();
@@ -1024,6 +1035,7 @@ export function startPromo(key) {
   if (pr.brand) me.B = Math.max(0, me.B + pr.brand);
   addEffect({ key: 'promo', promo: key, label: `${pr.name} · ${pr.note.split(' · ')[0]}`, priceMul: pr.priceMul, meAttract: pr.meAttract, unitMul: pr.unitMul, seg: pr.seg, days: pr.days });
   me.promoAt = S.g + pr.days + PROMO_CD;
+  (S.promoHist = S.promoHist || []).push({ key, start: S.g, end: S.g + pr.days });
   S.decisions.push({ g: S.g, kind: 'promo', text: `판촉: ${pr.name}` + (pr.cost ? ` (${fmtM(pr.cost)})` : '') });
   news(`판촉 행사 '${pr.name}'을 시작했다. ${pr.lesson}`, 'me');
   return null;
@@ -1046,10 +1058,35 @@ export function raiseEquity() {
   if (me.equity) return '투자는 이미 한 번 받았다.';
   if (me.cash - me.debt - me.emerg < 20000000) return '순자산이 2,000만은 넘어야 투자자가 관심을 보인다.';
   const amt = equityOffer();
-  me.cash += amt; me.equity = f.stake;
+  me.cash += amt; me.equity = f.stake; me.equityCash = amt;
   S.decisions.push({ g: S.g, kind: 'equity', text: `투자 유치 ${fmtM(amt)} · 지분 ${Math.round(f.stake * 100)}%` });
   news(`투자자에게 지분 ${Math.round(f.stake * 100)}%를 넘기고 ${fmtM(amt)}을 받았다. 갚을 필요는 없지만 마지막 기업가치의 ${Math.round(f.stake * 100)}%는 투자자 몫이다.`, 'me');
   return null;
+}
+
+// 결과 화면용: 새 선택지가 실제로 어땠는지 숫자로 돌려준다 (경기·경쟁사 영향도 섞여 있다)
+export function choicesReview() {
+  const out = [], days = S.days, gpAt = g => days.find(d => d.g === g);
+  for (const h of S.promoHist || []) {
+    const during = days.filter(d => d.g >= h.start && d.g < h.end), before = days.filter(d => d.g >= h.start - 3 && d.g < h.start);
+    if (!during.length) continue;
+    const a = avg(during.map(d => d.gp)), ua = avg(during.map(d => d.u));
+    if (!before.length) { out.push(`판촉 '${PROMOS[h.key].name}'(${dateLabel(h.start)}): 영업 첫날부터 열어 비교할 날이 없다. 행사 동안 하루 판매 ${Math.round(ua)}개, 하루 매출총이익 ${fmtM(a)}.`); continue; }
+    const b = avg(before.map(d => d.gp)), ub = avg(before.map(d => d.u));
+    out.push(`판촉 '${PROMOS[h.key].name}'(${dateLabel(h.start)}): 하루 판매 ${Math.round(ub)}개 → ${Math.round(ua)}개, 하루 매출총이익 ${fmtM(b)} → ${fmtM(a)} (${a >= b ? '이익도 늘었다' : '손님은 ' + (ua > ub ? '늘었지만' : '줄고') + ' 이익은 줄었다'}).`);
+  }
+  const byKey = (field, table, label) => {
+    const g = {}; for (const r of S.months) { const k = r[field] || { policy: 'balance', hours: 'normal', line: 'standard' }[field]; (g[k] = g[k] || []).push(r.op); }
+    const ks = Object.keys(g); if (!ks.length) return;
+    if (ks.length < 2) { if (table[ks[0]].short !== '변화 없음') out.push(`${label}: 1년 내내 '${table[ks[0]].name}'(${table[ks[0]].short}). 다른 선택과 비교해 볼 기회는 없었다.`); return; }
+    out.push(`${label}별 월 영업이익 평균: ` + ks.map(k => `${table[k].name} ${fmtS(avg(g[k]))}(${g[k].length}달)`).join(' · ') + '. 경기가 달랐던 달끼리 비교한 것이라 그대로 믿지는 말자.');
+  };
+  byKey('policy', POLICIES, '경영 방침'); byKey('hours', HOURS, '영업시간'); byKey('line', LINES, '상품 구성');
+  const ctr = S.decisions.filter(d => d.kind === 'event' && /공세/.test(d.text));
+  if (ctr.length) { const c = {}; for (const d of ctr) { const l = d.text.split(': ').pop().replace(/ \(무대응\)| \d+%/g, ''); c[l] = (c[l] || 0) + 1; } out.push('공세 대응: ' + Object.entries(c).map(([k, v]) => `${k} ${v}번`).join(' · ') + '.'); }
+  if (S.me.equity) out.push(`투자 유치: ${fmtM(S.me.equityCash || 0)}을 받고 지분 ${Math.round(S.me.equity * 100)}%를 넘겼다. 마지막에 투자자 몫 ${fmtM(companyValue().investorCut)}.`);
+  if (S.me.softUsed) out.push(`정책자금: 월 ${(FUNDS.policy.rate * 100).toFixed(1)}%로 ${fmtM(FUNDS.policy.amount)}을 빌렸다. 같은 돈을 은행에서 빌렸다면 이자가 달마다 약 ${fmtM(FUNDS.policy.amount * (0.01 + D().rateAdd / 12 - FUNDS.policy.rate))} 더 나갔다.`);
+  return out;
 }
 
 /* ---------- 결과 ---------- */
