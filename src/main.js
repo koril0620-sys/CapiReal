@@ -6,6 +6,7 @@ import { GATE_WAIT_MS, RoomSession, makeCode, startCheck, waitingFor, watchLobby
 import { mpKey, mpMode, mpTransport } from './net.js';
 import { myPrice, myCostMul, choicesReview } from './engine.js';
 import { initChoices, renderChoices, renderPolicy, renderReview, choicesState } from './choices.js';
+import { lightOn, stepLight, litShown, HOURS_POP } from './lights.js';
 
 const $ = s => document.querySelector(s);
 
@@ -71,7 +72,7 @@ function streetLayout() {
 const SKY = [['#2d6aa0', '#b4dcec'], ['#3a6890', '#b3cddc'], ['#46617e', '#a3b4c2'], ['#4b5565', '#8b95a2'], ['#363b46', '#666d79']];
 const skyline = [];
 (() => { let x = -4; while (x < W) { const w = 16 + (Math.random() * 30 | 0), h = 34 + (Math.random() * 54 | 0); skyline.push({ x, w, h, lit: Math.random() }); x += w + 1; } })();
-const VIS = { cust: [], queue: [], pops: [], rain: [], t: 0 };
+const VIS = { cust: [], queue: [], pops: [], rain: [], t: 0, lit: {}, hoursSeen: null, hoursGame: null };
 
 // 엔진이 고른 손님 무리가 그대로 거리에 나온다 (1명 = 손님 S.groupSize명). 옷 색 = 손님 유형
 hooks.spawn = (list) => {
@@ -80,9 +81,32 @@ hooks.spawn = (list) => {
 };
 
 const storeColor = t => t === 'me' ? '#f0b44c' : (S && S.rivals[t] && S.rivals[t].colors ? S.rivals[t].colors.sign : '#a495ff');
-function updateVisual(gdt) {
+/* 영업시간에 따라 가게 불을 켜고 끈다. 내 가게는 고른 영업시간, 경쟁사는 기본 영업 시간표 */
+const litKey = t => t === 'me' ? 'me' : 'r' + t;
+function lightTarget(t) {
+  if (!S) return true;
+  if (t === 'me') return lightOn(S.me.hours || 'normal', S.dayFrac);
+  const rv = S.rivals[t]; return !!rv && rv.state === 'open' && lightOn('normal', S.dayFrac);
+}
+const litOf = t => VIS.lit[litKey(t)] ?? 1;
+function updateLights(gdt) {
+  if (!S) return;
+  ['me', ...S.rivals.map((_, i) => i)].forEach(t => { const k = litKey(t); VIS.lit[k] = stepLight(VIS.lit[k] ?? 1, lightTarget(t), gdt); });
+  const h = S.me.hours || 'normal';
+  if (VIS.hoursGame === S && VIS.hoursSeen !== h) {   // 영업시간을 바꾼 순간: 간판 위에 한마디 + 스위치 소리
+    const st = streetLayout().me;
+    VIS.pops = VIS.pops.filter(p => !p.big);   // 빠르게 여러 번 바꾸면 마지막 한마디만
+    VIS.pops.push({ x: st.x + st.w / 2, y: 50, life: 1.8, max: 1.8, text: HOURS_POP[h], color: h === 'short' ? '#9fb0d0' : '#ffd98a', big: true });
+    hooks.sfx?.('switch');
+  }
+  VIS.hoursSeen = h; VIS.hoursGame = S;
+}
+function updateVisual(gdt, rdt = gdt) {
   VIS.t += gdt;
+  updateLights(rdt);   // 멈춘 채 영업시간을 바꿔도 불은 바로 반응한다
   for (const q of VIS.queue) q.delay -= gdt;
+  // 문 닫은 가게로 갈 손님은 다음 날 아침 문 열 때까지 기다렸다가 나온다 (매출은 엔진이 이미 셌다: 보이는 시점만 늦춘다)
+  for (const q of VIS.queue) if (q.delay <= 0 && litOf(q.target) < 1 && !lightTarget(q.target)) q.delay = 0.15 + Math.random() * 0.9;
   const ready = VIS.queue.filter(q => q.delay <= 0);
   VIS.queue = VIS.queue.filter(q => q.delay > 0);
   for (const q of ready) {
@@ -111,7 +135,7 @@ function updateVisual(gdt) {
     }
   }
   VIS.cust = VIS.cust.filter(c => !c.dead);
-  for (const p of VIS.pops) { p.life -= gdt; p.y -= 14 * gdt; }
+  for (const p of VIS.pops) { const d = p.big ? rdt : gdt; p.life -= d; p.y -= (p.big ? 6 : 14) * d; }
   VIS.pops = VIS.pops.filter(p => p.life > 0);
   const ph = S ? S.phase : 2, want = ph === 4 ? 70 : ph === 3 ? 28 : 0;
   while (VIS.rain.length < want) VIS.rain.push({ x: Math.random() * W, y: Math.random() * H, v: 120 + Math.random() * 60 });
@@ -163,9 +187,31 @@ function drawStore(st, o) {
   st.wins.forEach(wx => { px(wx, 86, 42, 28, '#1a1f2b'); px(wx - 2, 114, 46, 3, o.trim); });
   px(door - 11, 98, 22, 34, '#1a1f2b'); px(door - 13, 94, 26, 4, o.trim);
   ctx.globalAlpha = clamp(0.35 + o.share * 0.9, 0.25, 1); panes(st, o); ctx.globalAlpha = 1;
-  priceTag(st, o);
+  if (o.lit < 1) shutters(st, 1 - o.lit, '#6b707c');
+  if (o.lit < 0.5) closedTag(st, o); else priceTag(st, o);
   if (o.scaffold) scaffold(st, '설비 공사');
   if (o.billboard) billboard(st, o);
+}
+// 문 닫은 시간: 창과 문 위로 셔터가 내려온다 (k = 0 열림 ~ 1 다 내림)
+function shutters(st, k, color) {
+  const { door } = st;
+  const one = (sx, sy, sw, sh) => { const hh = Math.round(sh * k); if (hh < 1) return; px(sx, sy, sw, hh, color); for (let yy = sy + 2; yy < sy + hh; yy += 3) px(sx, yy, sw, 1, 'rgba(0,0,0,.25)'); px(sx, sy + hh - 1, sw, 1, 'rgba(0,0,0,.4)'); };
+  st.wins.forEach(wx => one(wx, 86, 42, 28));
+  one(door - 11, 98, 22, 34);
+}
+function closedTag(st, o) {
+  const { x, w } = st, right = o.tagSide === 'right' && st.wins.length === 2, tx = right ? x + w - 50 : x + 4;
+  px(tx, 120, 46, 11, '#c9ccd4');
+  text('영업 종료', tx + 23, 125.8, "600 8px 'IBM Plex Sans KR', sans-serif", '#2a2d36');
+}
+// 연장 영업: 밤에 문 위로 '심야 영업' 네온이 천천히 숨 쉬듯 깜빡인다
+function lateNeon(st, a) {
+  const { door } = st, nx = door - 18, ny = 80;
+  const pulse = 0.75 + 0.25 * Math.sin(VIS.t * 3);
+  ctx.globalAlpha = a * 0.35 * pulse; px(nx - 2, ny - 2, 40, 12, '#ff5fa2');
+  ctx.globalAlpha = a; px(nx, ny, 36, 8, '#2a1030');
+  ctx.globalAlpha = a * pulse; text('심야 영업', nx + 18, ny + 4.3, "600 7px 'IBM Plex Sans KR', sans-serif", '#ff8cc0');
+  ctx.globalAlpha = 1;
 }
 // 폐업한 자리 / 개업 준비 중인 자리
 function drawShut(st, o) {
@@ -188,17 +234,24 @@ function drawShut(st, o) {
 function glowStore(st, o, a) {
   const { x, w } = st;
   if (o.state && o.state !== 'open') return;
-  if (a > 0.02) {
-    ctx.globalAlpha = a;
+  const lit = litShown(o.lit ?? 1, VIS.t), la = a * lit;
+  if (la > 0.02) {
+    ctx.globalAlpha = la;
     px(x + 8, 60, w - 16, 18, o.sign);
     text(o.name, x + w / 2, 69.5, "15px 'Do Hyeon', sans-serif", o.signText);
-    ctx.globalAlpha = a * clamp(0.45 + o.share * 0.8, 0.3, 1); panes(st, o);
-    ctx.globalAlpha = a * 0.16 * clamp(0.4 + o.share, 0.3, 1.2); px(x + 6, 132, w - 12, 12, o.glass);
-    ctx.globalAlpha = a; priceTag(st, o);
+    ctx.globalAlpha = la * clamp(0.45 + o.share * 0.8, 0.3, 1); panes(st, o);
+    ctx.globalAlpha = la * (o.late ? 0.24 : 0.16) * clamp(0.4 + o.share, 0.3, 1.2); px(x + 6, 132, w - 12, 12, o.glass);
+    ctx.globalAlpha = 1;
+  }
+  if (a > 0.02 && (o.lit ?? 1) < 1) { ctx.globalAlpha = a * 0.85; shutters(st, 1 - o.lit, '#3a3f4c'); ctx.globalAlpha = 1; }
+  if (a > 0.02) {   // 가격표·광고판은 문 닫아도 거리 불빛에 보인다 (닫힌 동안은 '영업 종료' 표지)
+    ctx.globalAlpha = a * (o.lit < 0.5 ? 0.6 : Math.max(0.6, lit));
+    if (o.lit < 0.5) closedTag(st, o); else priceTag(st, o);
     if (o.billboard) billboard(st, o);
     ctx.globalAlpha = 1;
   }
-  if (o.discount && blinkOn()) {
+  if (o.late && a > 0.3 && o.lit >= 1) lateNeon(st, (a - 0.3) / 0.7);
+  if (o.discount && (o.lit ?? 1) >= 0.5 && blinkOn()) {
     if (st.wide) { px(x + 18, 79, w - 36, 9, '#f2675f'); text(o.discount, x + w / 2, 83.8, "600 7.5px 'IBM Plex Sans KR', sans-serif", '#fff'); }
     else { px(x + 4, 79, w - 8, 9, '#f2675f'); text(o.discountShort, x + w / 2, 83.8, "600 7px 'IBM Plex Sans KR', sans-serif", '#fff'); }
   }
@@ -258,13 +311,13 @@ function draw() {
   const me = S ? S.me : { price: 12000 }, share = S ? (S.lastShare ?? 0.5) : 0.5;
   const pend = S ? S.pending : [], L = streetLayout(), nOpen = S ? openCount() : 2;
   const oMe = { name: '캐피상회', wall: '#6e4b33', wallLine: 'rgba(0,0,0,.12)', trim: '#3d2a1c', sign: '#f0b44c', signText: '#2a1b08', signDark: '#2a1b08', glass: '#ffd98a', share: relShare(share, nOpen),
-    price: fmtWon(me.price), tagSide: 'right', scaffold: pend.some(p => p.who === 'me' && (p.kind === 'q' || p.kind === 'cost' || p.kind === 'remodel')), billboard: pend.some(p => p.who === 'me' && p.kind === 'mkt') };
+    price: fmtWon(me.price), tagSide: 'right', scaffold: pend.some(p => p.who === 'me' && (p.kind === 'q' || p.kind === 'cost' || p.kind === 'remodel')), billboard: pend.some(p => p.who === 'me' && p.kind === 'mkt'), lit: litOf('me'), late: !!S && S.me.hours === 'long' };
   const rivalsNow = S ? S.rivals : [null];
   const oRvs = rivalsNow.map(rv => {
     if (!rv) return { ...MAIN_COLORS, name: '뉴웨이브', signDark: '#17123a', share: 1 - share, price: fmtWon(12000), tagSide: 'left', state: 'open' };
     if (rv.state !== 'open') return { state: rv.state, name: rv.name };
     const c = rv.colors, pct30 = Math.round((1 - rv.mult) * 100);
-    return { ...c, name: rv.name, signDark: c.signText, share: relShare(rv.lastShare ?? 1 / nOpen, nOpen), state: 'open',
+    return { ...c, name: rv.name, signDark: c.signText, share: relShare(rv.lastShare ?? 1 / nOpen, nOpen), state: 'open', lit: litOf(S.rivals.indexOf(rv)),
       price: fmtWon(shownPrice(rv)) + (D().infoDelay ? '*' : ''), tagSide: 'left', scaffold: pend.some(p => p.who === rv.id && p.kind === 'q'), billboard: pend.some(p => p.who === rv.id && p.kind === 'mkt'),
       discount: rv.attackLeft > 0 ? `${rv.label} · ${rv.attackLeft}일 남음` : null, discountShort: rv.attackLeft > 0 ? `할인${pct30}% · ${rv.attackLeft}일` : null };
   });
@@ -283,7 +336,8 @@ function draw() {
   if (dark > 0.01) { ctx.fillStyle = `rgba(6,10,28,${(0.6 * dark).toFixed(3)})`; ctx.fillRect(0, 0, W, H); }
   if (dark > 0.05) {
     ctx.globalAlpha = dark * 0.85;
-    for (const s of skyline) for (let wy = 132 - s.h + 5; wy < 126; wy += 7) for (let wx = s.x + 3; wx < s.x + s.w - 3; wx += 6) if (((wx * 7 + wy * 13 + Math.floor(s.lit * 10)) % 3) === 0) px(wx, wy, 2, 3, '#ffd68c');
+    const fronts = [L.me, ...L.rv].filter(Boolean), behind = (wx, wy) => wy + 3 > 52 && fronts.some(st => wx + 2 > st.x - 2 && wx < st.x + st.w + 2);   // 가게 건물 뒤에 가린 창은 켜지 않는다
+    for (const s of skyline) for (let wy = 132 - s.h + 5; wy < 126; wy += 7) for (let wx = s.x + 3; wx < s.x + s.w - 3; wx += 6) if (((wx * 7 + wy * 13 + Math.floor(s.lit * 10)) % 3) === 0 && !behind(wx, wy)) px(wx, wy, 2, 3, '#ffd68c');
     ctx.globalAlpha = 1;
     for (const lx of L.lamps) {
       const rg = ctx.createRadialGradient(lx, 96, 1, lx, 120, 40);
@@ -294,7 +348,7 @@ function draw() {
   }
   glowStore(L.me, oMe, dark); oRvs.forEach((o, i) => { if (L.rv[i]) glowStore(L.rv[i], o, dark); });
   if (S && S.say && Date.now() - S.say.t < 4500) drawBubble(S.say);
-  for (const p of VIS.pops) { ctx.globalAlpha = clamp(p.life / 0.7, 0, 1); text(p.text || (p.me ? '+₩' : '•'), p.x, p.y, "600 8px 'IBM Plex Sans KR', sans-serif", p.color || (p.me ? '#f0b44c' : '#a495ff')); ctx.globalAlpha = 1; }
+  for (const p of VIS.pops) { ctx.globalAlpha = clamp(p.life / 0.7, 0, 1); text(p.text || (p.me ? '+₩' : '•'), p.x, p.y, p.big ? "13px 'Do Hyeon', sans-serif" : "600 8px 'IBM Plex Sans KR', sans-serif", p.color || (p.me ? '#f0b44c' : '#a495ff')); ctx.globalAlpha = 1; }
 }
 
 /* ---------- 화면 갱신 ---------- */
@@ -1428,6 +1482,7 @@ function playSFX(key) {
 // 합성 효과음: 파일 없이 Web Audio로 만든다 (구매·공세·새 가게·폐업·충격·이벤트·클리어·파산)
 // 음표: [주파수, 시작(초), 길이(초), 파형, 음량, 끝 주파수(선택)]
 const SYNTH = {
+  switch:   { gap: 0.3, notes: [[1800, 0, 0.025, 'square', 0.04], [900, 0.03, 0.04, 'square', 0.03]] },   // 전등 스위치 딸깍
   coin:     { gap: 0.45, notes: [[1047, 0, 0.07, 'triangle', 0.03], [1568, 0.05, 0.1, 'triangle', 0.025]] },   // 손님이 몰려도 0.45초에 한 번까지, 부드러운 삼각파
   attack:   { notes: [[523, 0, 0.16, 'sawtooth', 0.07, 392], [523, 0.2, 0.16, 'sawtooth', 0.07, 392], [523, 0.4, 0.22, 'sawtooth', 0.07, 349]] },
   open:     { notes: [[784, 0, 0.18, 'triangle', 0.12], [659, 0.18, 0.28, 'triangle', 0.12]] },
@@ -1518,7 +1573,7 @@ function frame(now) {
     S.dayFrac = clamp((S.tick + acc / tickSec) / TICKS, 0, 1);
     if (S.event && S.event.ticksLeft != null) el('evTimer').style.width = clamp((S.event.ticksLeft - acc / tickSec) / TICKS * 100, 0, 100) + '%';
   }
-  updateVisual(gdt);
+  updateVisual(gdt, dt);
   draw();
   hudT += dt; if (hudT > 0.12) { hudT = 0; updateHUD(); syncBgm(); gateTick(); }
   requestAnimationFrame(frame);
