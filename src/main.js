@@ -831,7 +831,9 @@ function renderEdge(r) {
   ]);
   const note = document.createElement('div'); note.className = 'note';
   note.textContent = `등급은 번 돈이 아니라 같은 시장의 기준 가게보다 얼마나 잘했는지로 매긴다. 경기가 나쁜 시장이면 돈을 잃어도 기준 가게보다 덜 잃으면 높은 등급이다. `
-    + `이 난도 기준: S ${fmtS(gS)} 이상 · A ${fmtS(gA)} · B ${fmtS(gB)} · C ${fmtS(gC)} · 그 아래 D` + (S.cfg.contract !== 'none' ? ' · 계약에 성공하면 한 단계 위' : '') + (r.clear ? '' : ' · 파산하면 F');
+    + `이 난도 기준: S ${fmtS(gS)} 이상 · A ${fmtS(gA)} · B ${fmtS(gB)} · C ${fmtS(gC)} · 그 아래 D` + (S.cfg.contract !== 'none' ? ' · 계약에 성공하면 한 단계 위' : '') + (r.clear ? '' : ' · 파산하면 F')
+    + ` · 단, 시작 자금의 ${Math.round(BAL.gradeCapLoss * 100)}%보다 많이 잃으면 최대 C, 돈을 벌었으면 최소 C.`
+    + (r.guard === 'cap' ? ' 이번 판은 크게 잃어서 C로 묶였다.' : r.guard === 'floor' ? ' 이번 판은 돈을 벌어서 C로 올렸다.' : '');
   box.append(head, grid, note);
 }
 

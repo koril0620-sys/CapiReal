@@ -16,6 +16,7 @@ export const BAL = {
   valueBook: 0.3,         // 기업가치: 품질·설비·리모델링 투자액 중 남는 장부가치 비율
   valueShare: 30000000,   // 기업가치: 마지막 3개월 점유율이 공정 몫을 넘은 만큼
   grade: [20000000, 12000000, 5000000, -2000000],   // S·A·B·C 기준: 같은 시장 기준선(손대지 않은 가게)보다 기업가치가 이만큼 높으면
+  gradeCapLoss: 0.5,      // 등급 안전장치: 시작 자금의 이 비율보다 많이 잃으면 최대 C, 돈을 벌었으면 최소 C
 };
 // 마케팅·멤버십·경쟁사 광고의 브랜드 상승: 브랜드가 높을수록 덜 오른다
 export const brandGain = (B, base) => base * BAL.brandHalf / (BAL.brandHalf + Math.max(0, B - 30));
@@ -39,9 +40,9 @@ export const TRANS = [
   [0.00, 0.08, 0.27, 0.35, 0.30],
 ];
 export const DIFF = {
-  basic:   { name: '기본', desc: '자금 100% · 경쟁사 2일마다 판단 · 투자 효과 10일 뒤 · 정지 중 결정 가능', cash: 1.0, rvQ: 0, rvB: 0, rivalEvery: 2, delay: 10, rateAdd: 0, infoDelay: false, speeds: [1, 2, 4], pauseDecide: true, attack: [0.62, 0.80] },
-  hard:    { name: '도전', desc: '자금 80% · 경쟁사 매일 판단 · 효과 15일 뒤 · 금리 +1%p · 정지 중 열람만', cash: 0.8, rvQ: 0.3, rvB: 4, rivalEvery: 1, delay: 15, rateAdd: 0.01, infoDelay: false, speeds: [1, 2, 4], pauseDecide: false, attack: [0.58, 0.76] },
-  extreme: { name: '극한', desc: '자금 60% · 경쟁사 가격 하루 늦게 보임 · 금리 +2%p · 정지 중 열람만', cash: 0.6, rvQ: 0.6, rvB: 8, rivalEvery: 1, delay: 15, rateAdd: 0.02, infoDelay: true, speeds: [1, 2, 4], pauseDecide: false, attack: [0.55, 0.72] },
+  basic:   { name: '기본', desc: '자금 100% · 경쟁사 2일마다 판단 · 투자 효과 10일 뒤 · 정지 중 결정 가능', cash: 1.0, rvQ: 0, rvB: 0, rivalEvery: 2, delay: 10, rateAdd: 0, infoDelay: false, speeds: [1, 2, 4], pauseDecide: true, attack: [0.62, 0.78], shock: 0.30, badShock: 1, raid: 0 },
+  hard:    { name: '도전', desc: '자금 80% · 경쟁사 매일 판단 · 가끔 기습 공세 · 경제 충격 조금 잦음 · 효과 15일 뒤 · 금리 연 +1%p · 정지 중 열람만', cash: 0.8, rvQ: 0.3, rvB: 4, rivalEvery: 1, delay: 15, rateAdd: 0.01, infoDelay: false, speeds: [1, 2, 4], pauseDecide: false, attack: [0.58, 0.72], shock: 0.35, badShock: 1.2, raid: 0.02 },
+  extreme: { name: '극한', desc: '자금 60% · 경쟁사 가격 하루 늦게 보임 · 기습 공세 잦음 · 나쁜 경제 충격 잦음 · 금리 연 +2%p · 정지 중 열람만', cash: 0.6, rvQ: 0.3, rvB: 5, rivalEvery: 1, delay: 15, rateAdd: 0.02, infoDelay: true, speeds: [1, 2, 4], pauseDecide: false, attack: [0.55, 0.66], shock: 0.45, badShock: 1.5, raid: 0.035 },
 };
 export const ADVISORS = {
   // 캡스톤2 계획: 어드바이저는 분석가(Analyst) 1종으로 단일화, 게임 상태 수치를 근거로 조언
@@ -188,31 +189,31 @@ export const invDelay = kind => INV[kind].half ? Math.ceil(D().delay / 2) : D().
 // ③ 월초 경영 방침: 달마다 한 번 고른다 (기회비용 — 하나를 잡으면 다른 하나를 놓는다)
 export const POLICIES = {
   balance: { name: '기본 운영', desc: '특별히 힘주는 곳 없이 평소대로.', short: '변화 없음' },
-  cost:    { name: '원가 관리', desc: '재료 낭비를 줄이고 서비스를 간소화한다.', short: '원가 −4% · 매력 −5%', costMul: 0.96, attract: 0.95 },
-  growth:  { name: '고객 확보', desc: '시식·응대 인력을 늘려 손님을 끌어온다.', short: '매력 +8% · 고정비 +120만', attract: 1.08, fixed: 1200000 },
-  cash:    { name: '현금 확보', desc: '근무 일정을 줄이고 지출을 묶는다.', short: '고정비 −100만 · 매력 −8%', attract: 0.92, fixed: -1000000 },
-  quality: { name: '품질 집중', desc: '검수를 강화하고 좋은 재료를 쓴다.', short: '체감 품질 +0.5 · 원가 +5%', qAdd: 0.5, costMul: 1.05 },
+  cost:    { name: '원가 관리', desc: '재료 낭비를 줄이고 서비스를 간소화한다.', short: '원가 −3% · 매력 −5%', costMul: 0.97, attract: 0.95 },
+  growth:  { name: '고객 확보', desc: '시식·응대 인력을 늘려 손님을 끌어온다.', short: '매력 +10% · 고정비 +100만', attract: 1.10, fixed: 1000000 },
+  cash:    { name: '현금 확보', desc: '근무 일정을 줄이고 지출을 묶는다.', short: '고정비 −80만 · 매력 −8%', attract: 0.92, fixed: -800000 },
+  quality: { name: '품질 집중', desc: '검수를 강화하고 좋은 재료를 쓴다.', short: '체감 품질 +0.7 · 원가 +5%', qAdd: 0.7, costMul: 1.05 },
 };
 // ④ 영업시간·인력: 언제든 바꿀 수 있고, 고정비는 영업한 날만큼 나눠서 붙는다
 export const HOURS = {
-  short:  { name: '단축 영업', desc: '저녁 장사를 접고 아르바이트를 줄인다.', short: '매력 −10% · 고정비 −150만/월', attract: 0.90, fixed: -1500000 },
+  short:  { name: '단축 영업', desc: '저녁 장사를 접고 아르바이트를 줄인다.', short: '매력 −10% · 고정비 −105만/월', attract: 0.90, fixed: -1050000 },
   normal: { name: '기본 영업', desc: '지금처럼 연다.', short: '변화 없음' },
-  long:   { name: '연장 영업', desc: '밤늦게까지 열고 아르바이트를 더 쓴다.', short: '매력 +12% · 고정비 +150만/월', attract: 1.12, fixed: 1500000 },
+  long:   { name: '연장 영업', desc: '밤늦게까지 열고 아르바이트를 더 쓴다.', short: '매력 +12% · 고정비 +120만/월', attract: 1.12, fixed: 1200000 },
 };
 // ⑤ 상품 구성: 어떤 손님을 노릴지 고른다 (시장 세분화). 바꿀 때 진열 교체비가 들고 5일 뒤에 다시 바꿀 수 있다
 export const LINES = {
   standard: { name: '기본 구성', desc: '두루 무난한 구성.', short: '변화 없음' },
   value:    { name: '실속 라인', desc: '싼 묶음 상품을 앞에 둔다.', short: '알뜰형 +15% · 품질형 −12% · 유행형 −8%', seg: { thrift: 1.15, quality: 0.88, trend: 0.92 } },
-  premium:  { name: '프리미엄 라인', desc: '고급 상품을 앞에 둔다.', short: '품질형 +15% · 유행형 +12% · 알뜰형 −10% · 원가 +3%', seg: { quality: 1.15, trend: 1.12, thrift: 0.90 }, costMul: 1.03 },
+  premium:  { name: '프리미엄 라인', desc: '고급 상품을 앞에 둔다.', short: '품질형 +30% · 유행형 +20% · 알뜰형 −15% · 원가 +3%', seg: { quality: 1.3, trend: 1.2, thrift: 0.85 }, costMul: 1.03 },
 };
-export const LINE_COST = 2000000, LINE_CD = 5;
+export const LINE_COST = 600000, LINE_CD = 5;
 // ② 판촉 행사: 한 번에 하나, 끝나고 5일 뒤에 다음 행사 (가격 탄력성 — 싸게 팔면 손님은 늘지만 한 개당 남는 돈은 준다)
 export const PROMOS = {
-  sale:   { name: '기간 할인 10%', note: '5일 · 전단 50만 · 브랜드 −1', cost: 500000, days: 5, priceMul: 0.9, meAttract: 1.06, seg: { thrift: 1.1 }, brand: -1,
+  sale:   { name: '기간 할인 10%', note: '5일 · 전단 30만 · 브랜드 −1', cost: 300000, days: 5, priceMul: 0.9, meAttract: 1.12, seg: { thrift: 1.2 }, brand: -1,
     lesson: '값을 10% 내리면 손님이 그보다 더 늘어야 매출이 는다. 알뜰형 손님이 많은 불황에 잘 듣는다.' },
-  bundle: { name: '3+1 묶음', note: '4일 · 손님 크게 증가 · 판매 1번에 원가 1.33배', cost: 0, days: 4, unitMul: 1.33, meAttract: 1.25, brand: 1,
+  bundle: { name: '3+1 묶음', note: '4일 · 손님 크게 증가 · 판매 1번에 원가 1.33배', cost: 0, days: 4, unitMul: 1.33, meAttract: 1.6, brand: 1,
     lesson: '손님은 몰리지만 4개를 주고 3개 값을 받는다. 가격이 원가의 1.33배를 넘어야 남는다.' },
-  coupon: { name: '단골 쿠폰', note: '7일 · 100만 · 단골 손님 +30%', cost: 1000000, days: 7, seg: { loyal: 1.3, normal: 1.05 },
+  coupon: { name: '단골 쿠폰', note: '7일 · 50만 · 단골 손님 +50%', cost: 500000, days: 7, seg: { loyal: 1.5, normal: 1.05 },
     lesson: '새 손님보다 다니던 손님을 붙잡는 게 싸다. 단골 비중이 높을수록 효과가 크다.' },
 };
 export const PROMO_CD = 5;
@@ -267,7 +268,7 @@ export const PEVENTS = {
     def: 0,
     options: [
       { label: '인상을 받아들인다', note: '15일간 원가 +8%', cost: 0, apply() { if (!S.me.locked) { S.me.supplier = 1.08; S.me.supplierUntil = S.g + 15; } } },
-      { label: '공급사를 바꾼다', note: '300만 지출 · 품질 −0.5', cost: 3000000, apply() { S.me.Q = Math.max(1, S.me.Q - 0.5); } },
+      { label: '공급사를 바꾼다', note: '100만 지출 · 원가 −2% (영구) · 품질 −0.5', cost: 1000000, apply() { S.me.Q = Math.max(1, S.me.Q - 0.5); S.me.costMod *= 0.98; return '싼 공급사로 옮겼다. 개당 원가 −2%, 품질 −0.5.'; } },
       { label: '1년 장기 계약을 맺는다', note: '600만 지출 · 이번 인상과 이후 변동 면제', cost: 6000000, apply() { S.me.locked = true; S.me.supplier = 1; S.me.supplierUntil = -1; } },
     ],
   },
@@ -317,7 +318,7 @@ export const PEVENTS = {
     def: 0, random: true,
     options: [
       { label: '신청하지 않는다', note: '변화 없음', cost: 0, apply() {} },
-      { label: '정직하게 신청한다', note: '0원 · 선정되면 500만', cost: 0, apply() { if (rand2() < 0.7) { S.me.cash += 5000000; return '지원금 500만이 들어왔다.'; } return '이번에는 선정되지 않았다.'; } },
+      { label: '정직하게 신청한다', note: '컨설팅 100만 · 선정되면 400만 (반반)', cost: 1000000, apply() { if (rand2() < 0.55) { S.me.cash += 4000000; return '지원금 400만이 들어왔다.'; } return '이번에는 선정되지 않았다. 컨설팅비만 나갔다.'; } },
       { label: '서류를 부풀려 신청한다', note: '0원 · 들키면 큰일', cost: 0, apply() { const r = rand2(); if (r < 0.2) { S.me.cash += 10000000; return '지원금 1,000만을 받았다. 마음이 편하지는 않다.'; } if (r < 0.6) return '심사에서 탈락했다.'; S.me.cash -= 6000000; S.me.B = Math.max(0, S.me.B - 4); worsenCredit(); return '허위 서류가 적발됐다. 환수·과태료 600만, 브랜드 −4, 신용등급 하락.'; } },
     ],
   },
@@ -337,7 +338,7 @@ export const PEVENTS = {
     def: 0, random: true,
     options: [
       { label: '거절한다', note: '변화 없음', cost: 0, apply() {} },
-      { label: '입점한다', note: '200만 · 대체로 손님 증가', cost: 2000000, apply() { if (rand2() < 0.7) { addEffect({ key: 'channel', label: '배달 앱 입점 · 내 가게 매력 +10%', meAttract: 1.10, days: 15 }); return '주문이 늘기 시작했다. 15일간 내 가게 매력 +10%.'; } S.me.B += 2; return '입점은 했지만 노출이 적었다. 브랜드 +2.'; } },
+      { label: '입점한다', note: '150만 · 대체로 손님 증가', cost: 1500000, apply() { if (rand2() < 0.7) { addEffect({ key: 'channel', label: '배달 앱 입점 · 내 가게 매력 +10%', meAttract: 1.10, days: 15 }); return '주문이 늘기 시작했다. 15일간 내 가게 매력 +10%.'; } S.me.B += 2; return '입점은 했지만 노출이 적었다. 브랜드 +2.'; } },
     ],
   },
   automation: {
@@ -346,7 +347,7 @@ export const PEVENTS = {
     def: 0, random: true,
     options: [
       { label: '지나친다', note: '변화 없음', cost: 0, apply() {} },
-      { label: '설비를 들인다', note: '800만 · 원가 영구 절감', cost: 8000000, apply() { if (rand2() < 0.7) { S.me.costMod *= 0.94; return '설비가 잘 돌아간다. 개당 원가 −6% (영구).'; } S.me.costMod *= 0.98; return '설치가 늦어져 효과가 작다. 개당 원가 −2% (영구).'; } },
+      { label: '설비를 들인다', note: '500만 · 원가 영구 절감', cost: 5000000, apply() { if (rand2() < 0.7) { S.me.costMod *= 0.94; return '설비가 잘 돌아간다. 개당 원가 −6% (영구).'; } S.me.costMod *= 0.98; return '설치가 늦어져 효과가 작다. 개당 원가 −2% (영구).'; } },
     ],
   },
   recall: {
@@ -365,8 +366,8 @@ export const PEVENTS = {
     def: 0, random: true,
     options: [
       { label: '그대로 재계약한다', note: '400만 · 확실', cost: 4000000, apply() { return '재계약을 마쳤다.'; } },
-      { label: '협상한다', note: '0원 · 대체로 잘 풀린다', cost: 0, apply() { if (rand2() < 0.6) return '건물주가 한발 물러섰다. 추가 비용 없음.'; S.me.cash -= 6000000; return '협상이 틀어져 더 비싸게 재계약했다. 600만 지출.'; } },
-      { label: '매장 일부를 반납한다', note: '0원 · 가게 매력 −3% (영구)', cost: 0, apply() { S.me.storeMod = Math.max(0.85, S.me.storeMod * 0.97); return '매장을 줄였다. 가게 매력 −3%.'; } },
+      { label: '협상한다', note: '0원 · 반반 · 틀어지면 900만', cost: 0, apply() { if (rand2() < 0.5) return '건물주가 한발 물러섰다. 추가 비용 없음.'; S.me.cash -= 9000000; return '협상이 틀어져 훨씬 비싸게 재계약했다. 900만 지출.'; } },
+      { label: '매장 일부를 반납한다', note: '0원 · 가게 매력 −6% (영구)', cost: 0, apply() { S.me.storeMod = Math.max(0.85, S.me.storeMod * 0.94); return '매장을 줄였다. 가게 매력 −6%.'; } },
     ],
   },
   popup: {
@@ -375,7 +376,7 @@ export const PEVENTS = {
     def: 0, random: true,
     options: [
       { label: '평소대로 영업한다', note: '변화 없음', cost: 0, apply() {} },
-      { label: '임시 매대를 낸다', note: '250만 · 대체로 손님 증가', cost: 2500000, apply() { if (rand2() < 0.7) { addEffect({ key: 'popup', label: '행사장 임시 매대 · 내 가게 매력 +12%', meAttract: 1.12, days: 5 }); return '행사 손님이 몰렸다. 5일간 내 가게 매력 +12%.'; } S.me.B += 1; return '비가 와서 행사가 작아졌다. 브랜드 +1.'; } },
+      { label: '임시 매대를 낸다', note: '150만 · 대체로 손님 증가', cost: 1500000, apply() { if (rand2() < 0.7) { addEffect({ key: 'popup', label: '행사장 임시 매대 · 내 가게 매력 +20%', meAttract: 1.2, days: 5 }); return '행사 손님이 몰렸다. 5일간 내 가게 매력 +20%.'; } S.me.B += 1; return '비가 와서 행사가 작아졌다. 브랜드 +1.'; } },
     ],
   },
   poach: {
@@ -412,16 +413,16 @@ export const RANDOM_EVENT_KEYS = Object.keys(PEVENTS).filter(k => PEVENTS[k].ran
 
 /* 외부 충격: 결정 없이 일정 기간 시장 전체(나·경쟁사 모두)에 영향 */
 export const SHOCKS = {
-  rateUp:    { title: '기준금리 인상', body: '중앙은행이 기준금리를 올렸다. 대출 이자가 늘어난다.', w: 1, days: 10, rate: 0.005, label: '금리 인상 · 대출 월 +0.5%p' },
+  rateUp:    { title: '기준금리 인상', body: '중앙은행이 기준금리를 올렸다. 대출 이자가 늘어난다.', bad: true, w: 1, days: 10, rate: 0.005, label: '금리 인상 · 대출 월 +0.5%p' },
   rateDown:  { title: '기준금리 인하', body: '중앙은행이 기준금리를 내렸다. 대출 이자가 줄어든다.', w: 1, days: 10, rate: -0.003, label: '금리 인하 · 대출 월 −0.3%p' },
-  fxUp:      { title: '환율 급등', body: '원달러 환율이 뛰어 수입 원료값이 올랐다.', w: 0.8, days: 8, cost: 1.08, label: '환율 급등 · 원가 +8%' },
-  rawUp:     { title: '국제 원자재값 폭등', body: '국제 원자재 가격이 크게 올랐다. 장기 계약을 맺은 가게는 영향을 받지 않는다.', w: 1, days: 6, cost: 1.12, label: '원자재 폭등 · 원가 +12%' },
+  fxUp:      { title: '환율 급등', body: '원달러 환율이 뛰어 수입 원료값이 올랐다.', bad: true, w: 0.8, days: 8, cost: 1.08, label: '환율 급등 · 원가 +8%' },
+  rawUp:     { title: '국제 원자재값 폭등', body: '국제 원자재 가격이 크게 올랐다. 장기 계약을 맺은 가게는 영향을 받지 않는다.', bad: true, w: 1, days: 6, cost: 1.12, label: '원자재 폭등 · 원가 +12%' },
   rawDown:   { title: '국제 원자재값 하락', body: '국제 원자재 가격이 내렸다.', w: 1, days: 6, cost: 0.92, label: '원자재 하락 · 원가 −8%' },
-  moodDown:  { title: '소비 심리 위축', body: '경기 불안 뉴스가 이어지며 사람들이 지갑을 닫았다.', w: 1, days: 6, demand: 0.85, mix: { thrift: 0.08 }, label: '소비 위축 · 손님 −15% · 알뜰형 증가' },
+  moodDown:  { title: '소비 심리 위축', body: '경기 불안 뉴스가 이어지며 사람들이 지갑을 닫았다.', bad: true, w: 1, days: 6, demand: 0.85, mix: { thrift: 0.08 }, label: '소비 위축 · 손님 −15% · 알뜰형 증가' },
   moodUp:    { title: '소비 심리 회복', body: '좋은 소식이 이어지며 거리에 사람이 늘었다.', w: 1, days: 6, demand: 1.12, mix: { trend: 0.05 }, label: '소비 회복 · 손님 +12% · 유행형 증가' },
   stimulus:  { title: '정부 경기 부양책 발표', body: '정부가 지역 상품권과 소비 쿠폰을 풀었다. 다음 달 경기는 성장 국면이 된다.', w: 0.7, days: 5, demand: 1.08, phase: 1, label: '부양책 · 손님 +8%' },
-  austerity: { title: '긴축 정책 발표', body: '정부가 지출을 줄이겠다고 발표했다. 다음 달 경기는 위축 국면이 된다.', w: 0.7, days: 5, demand: 0.92, phase: 3, mix: { thrift: 0.05 }, label: '긴축 · 손님 −8%' },
-  epidemic:  { title: '감염병 유행', body: '감염병이 번지며 거리에 사람이 줄고 물류도 막혔다.', w: 0.3, days: 8, demand: 0.75, cost: 1.06, mix: { loyal: 0.10 }, label: '감염병 · 손님 −25%, 원가 +6% · 단골 증가' },
+  austerity: { title: '긴축 정책 발표', body: '정부가 지출을 줄이겠다고 발표했다. 다음 달 경기는 위축 국면이 된다.', bad: true, w: 0.7, days: 5, demand: 0.92, phase: 3, mix: { thrift: 0.05 }, label: '긴축 · 손님 −8%' },
+  epidemic:  { title: '감염병 유행', body: '감염병이 번지며 거리에 사람이 줄고 물류도 막혔다.', bad: true, w: 0.3, days: 8, demand: 0.75, cost: 1.06, mix: { loyal: 0.10 }, label: '감염병 · 손님 −25%, 원가 +6% · 단골 증가' },
 };
 
 /* ---------- 상태 ---------- */
@@ -570,7 +571,7 @@ export function newGame(cfg) {
   S.sched.push({ g: (secondOpen - 1) * DPM - 3, kind: 'construct', slot: null });
   const chain = 5 + Math.floor(rand() * 2);
   S.chainMonth = chain;
-  S.sched.push({ g: (chain - 1) * DPM, kind: 'chainAttack' });
+  S.sched.push({ g: (chain - 1) * DPM + 1, kind: 'chainAttack' });   // 월초 결산 창과 겹치지 않게 그달 2일차
   S.forced[chain + 1] = 3;
   S.sched.push({ g: supplierG, kind: 'pevent', key: 'supplier' });
   S.sched.push({ g: festivalG, kind: 'pevent', key: 'festival' });
@@ -596,11 +597,12 @@ export function scheduleExtraEvents() {
   for (let m = 2; m <= MONTHS && pool.length; m++) {
     if (rand2() < 0.35) { const g = freeDay(m); if (g != null) S.sched.push({ g, kind: 'pevent', key: pool.shift() }); }
   }
-  const keys = Object.keys(SHOCKS), weight = keys.reduce((s, k) => s + SHOCKS[k].w, 0);
+  // 경제 충격: 난도가 오를수록 자주 오고, 나쁜 소식(bad) 비중이 커진다
+  const d = D(), keys = Object.keys(SHOCKS), wOf = k => SHOCKS[k].w * (SHOCKS[k].bad ? d.badShock : 1), weight = keys.reduce((s, k) => s + wOf(k), 0);
   for (let m = 1; m <= MONTHS; m++) {
-    if (rand2() >= 0.35) continue;
+    if (rand2() >= d.shock) continue;
     let r = rand2() * weight, key = keys[0];
-    for (const k of keys) { r -= SHOCKS[k].w; if (r <= 0) { key = k; break; } }
+    for (const k of keys) { r -= wOf(k); if (r <= 0) { key = k; break; } }
     const g = freeDay(m); if (g != null) S.sched.push({ g, kind: 'shock', key });
   }
 }
@@ -754,6 +756,10 @@ export function decideOne(rv, last) {
   const bias = rv.attackBias + (rv.style === 'aggressive' ? 0.04 : rv.style === 'premium' ? -0.06 : 0);
   if (!busy && rv.cooldown === 0 && meRel > d.attack[1] - bias) return startAttack(rv, 0.70, 5, '파격 할인 30%');
   if (!busy && rv.cooldown === 0 && meRel > d.attack[0] - bias) return startAttack(rv, 0.85, 5, '할인 15%');
+  // 기습 공세(도전·극한): 내가 앞서지 않아도 자금에 여유가 있는 가게가 가끔 먼저 친다
+  if (!busy && rv.cooldown === 0 && d.raid && rv.cash > 15000000 && rand3() < d.raid) {
+    return rv.style === 'aggressive' || rv.cash > 40000000 ? startAttack(rv, 0.70, 5, '기습 할인 30%') : startAttack(rv, 0.85, 5, '기습 할인 15%');
+  }
   const mktCost = rv.style === 'ad' ? 4000000 : 5000000;
   if (rvRel < 0.42 && rv.cash > 20000000 && !pend('mkt')) {
     rv.cash -= mktCost; S.pending.push({ who: rv.id, kind: 'mkt', at: S.g + d.delay, start: S.g });
@@ -1117,7 +1123,11 @@ export function evaluate() {
     else if (c === 'expand') { const dd = S.days.filter(x => x.phase >= 3); contractOk = dd.length > 0 && avg(dd.map(x => x.rel)) >= 0.5; }
     if (contractOk && gi < 4) gi++;
   }
-  return { clear, capital, value, investorCut, gain, baseGain: S.baseGain, edge, grade: clear ? grades[gi] : 'F', contractOk, shareAvg: avg(months.map(r => r.share)) };
+  // 안전장치: 기준 가게와의 차이만 보면 크게 잃고도 S, 크게 벌고도 D가 나온다. 실제 손익으로 위아래를 막는다
+  let guard = null;
+  if (gain < -BAL.gradeCapLoss * S.startCash && gi > 1) { gi = 1; guard = 'cap'; }
+  else if (gain > 0 && gi < 1) { gi = 1; guard = 'floor'; }
+  return { clear, capital, value, investorCut, gain, baseGain: S.baseGain, edge, grade: clear ? grades[gi] : 'F', guard, contractOk, shareAvg: avg(months.map(r => r.share)) };
 }
 // 같은 시장의 기준선: 지금 판(S)을 건드리지 않도록 따로 돌리고 되돌린다
 export function baselineGain(cfg) {
@@ -1167,7 +1177,7 @@ export function simulate(cfg, strategy) {
   let guard = 0;
   while (!S.ended && guard++ < 10000) {
     if (S.event) resolveEvent(strategy && strategy.event ? strategy.event(S) : PEVENTS[S.event.key].def, false);
-    if (strategy && S.tick === 0) strategy.day(S, { setPrice, invest, borrow, repay, rivalPrice });
+    if (strategy && S.tick === 0) strategy.day(S, { setPrice, invest, borrow, repay, rivalPrice, setHours, setPolicy, setLine, startPromo });
     engineTick();
   }
   const r = evaluate(); const out = { ended: S.ended, months: S.months.length, ...r, rows: S.months.map(x => [x.m, man(x.op), man(x.capital), Math.round(x.share * 100), PHASES[x.phase].name, man(x.margin), Math.round(x.n * 10) / 10]), tier: S.tier, entries: S.entries.map(e => `${dateLabel(e.g)} ${e.name}`), closed: S.gone.filter(r => r.closedAt != null).map(r => `${dateLabel(r.closedAt)} ${r.name}`) };

@@ -22,6 +22,25 @@ export const STRATEGIES = {
     if (S.g >= 15 && S.g < 40 && S.me.cash > 25000000) a.invest('q');
     if (S.g < 40 && S.g % 10 === 0 && S.me.cash > 15000000) a.invest('mkt');
   } },
+  // 새 경영 선택지를 상황에 맞춰 같이 쓰는 플레이어: 호황엔 연장 영업·고객 확보, 불황엔 원가 관리, 단골 쿠폰은 쓸 수 있을 때마다
+  smartPlus: { day(S, a) {
+    STRATEGIES.smart.day(S, a);
+    a.setHours('long');
+    if (S.g % 5 === 0) a.setPolicy(S.phase >= 3 ? 'cost' : 'growth');
+    a.startPromo('coupon');
+  } },
+};
+// 버튼 하나만 켜 두는 전략: 어느 것도 아무것도 안 하는 가게보다 크게 낫거나 크게 나쁘면 안 된다 (가격 12,000원 고정)
+export const ONE_BUTTON = {
+  shortHours: { day(S, a) { a.setHours('short'); } },
+  longHours: { day(S, a) { a.setHours('long'); } },
+  costPolicy: { day(S, a) { if (S.g % 5 === 0) a.setPolicy('cost'); } },
+  growthPolicy: { day(S, a) { if (S.g % 5 === 0) a.setPolicy('growth'); } },
+  cashPolicy: { day(S, a) { if (S.g % 5 === 0) a.setPolicy('cash'); } },
+  qualityPolicy: { day(S, a) { if (S.g % 5 === 0) a.setPolicy('quality'); } },
+  valueLine: { day(S, a) { a.setLine('value'); } },
+  premiumLine: { day(S, a) { a.setLine('premium'); } },
+  couponSpam: { day(S, a) { a.startPromo('coupon'); } },
 };
 export const DIFFS = ['basic', 'hard', 'extreme'];
 export function runMany(simulate, { diff, strategy, seeds = 60, contract = 'none' }) {
