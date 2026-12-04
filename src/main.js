@@ -1161,7 +1161,7 @@ async function stopLobbyWatch() { const w = MP.lobbyW; MP.lobbyW = null; MP.room
 async function mpEnd() {
   MP.game = false; gate = null; mpSaveClear(); if (S && !S.players) S.mpMul = 1;
   if (S && S.players) setS(null);   // 공유 시장 판은 방을 나가면 이어할 수 없다 (다시 들어오기 저장만 남는다)
-  Object.assign(MPS, { hostKey: null, tr: null, gate: null, backup: null, myOk: 0, x: {}, lastFrame: 0, spawn: [] });
+  Object.assign(MPS, { hostKey: null, tr: null, gate: null, backup: null, myOk: 0, okMsg: {}, x: {}, lastFrame: 0, spawn: [] });
   el('mpCard').hidden = true; el('rpMpWrap').hidden = true; el('rpMpLeave').hidden = true;
   const s = MP.sess; MP.sess = null; MP.view = null;
   MP.bubbles = {}; MP.tauntTo = null; renderTaunts(true); el('tauntFeed').innerHTML = '';
@@ -1359,6 +1359,7 @@ function mpBegin(r) {
 // 하루·월말·끝날 때 내 진행을 방에 알린다 (기업가치는 판 중간에도 같은 식으로 계산)
 function mpProgress(now) {
   if (!mpGame()) return;
+  if (S.players && !now) return;   // 공유 시장 순위는 방장 전송으로 본다: presence는 월말·끝날 때만
   const p = { phase: S.ended ? 'done' : 'play', g: S.g, m: S.months.length, value: Math.round(companyValue().value - companyValue().investorCut), ended: S.ended === 'quit' ? null : S.ended || null };
   if (S.ended && S.ended !== 'quit') { const r = evaluate(), c = companyValue(); p.value = Math.round(r.value - c.investorCut); p.grade = r.grade; }
   Object.assign(p, mpIdleNow());
@@ -1433,7 +1434,8 @@ function gateTick() {
 function continueSettle() {
   if (S && S.players) {   // 공유 시장: 확인했다고 알리고 닫는다 (방장은 모두 확인하거나 시간이 지나면 다음 달로)
     const m = S.settleOpen || S.months.length;
-    MPS.myOk = Math.max(MPS.myOk, m); if (MP.sess) MP.sess.report({ ok: MPS.myOk }, true);
+    MPS.myOk = Math.max(MPS.myOk, m);
+    if (MP.sess) { MP.sess.send({ t: 'ok', m: MPS.myOk }); MP.sess.report({ ok: MPS.myOk }); }   // 메시지로 바로, presence는 한도 안에서 천천히
     gate = null; gateUI(null); closeSettle(); return;
   }
   if (mpGame() && S.settleOpen && !S.ended) {
@@ -1634,7 +1636,7 @@ function mpRumorApply() {
   box.append(lead, b, t);
 }
 function mpIdleNow() {
-  if (S && S.players) return { idle: document.hidden ? 'away' : null, st: !el('settleModal').hidden && S.settleOpen ? S.settleOpen : 0, price: S.me.price };
+  if (S && S.players) return { idle: document.hidden ? 'away' : null };   // 공유 시장: presence 한도 때문에 꼭 필요한 것만
   return { idle: pauses.has('hidden') ? 'away' : pauses.has('user') ? 'pause' : null, st: !el('settleModal').hidden && S.settleOpen ? S.settleOpen : 0, price: myPrice() };
 }
 function mpIdleSync() {
@@ -1651,13 +1653,13 @@ function mpIdleSync() {
 const SETTLE_WAIT_MS = 30000;
 // 실서버 점검용: 주소에 ?mpdebug가 있으면 멀티 상태를 콘솔에서 볼 수 있다
 try { if (new URLSearchParams(location.search).has('mpdebug')) window.__mp = { MP, get MPS() { return MPS; }, get S() { return S; } }; } catch (e) { /* 무시 */ }
-const MPS = { hostKey: null, tr: null, gate: null, backup: null, myOk: 0, x: {}, lastFrame: 0, lastSent: 0, spawn: [], dirty: false, room: null, fullAt: {}, needAt: 0, actId: 0, cAcc: 0, lastStepAt: 0, rankAt: 0, rank: null };
+const MPS = { okMsg: {}, hostKey: null, tr: null, gate: null, backup: null, myOk: 0, x: {}, lastFrame: 0, lastSent: 0, spawn: [], dirty: false, room: null, fullAt: {}, needAt: 0, actId: 0, cAcc: 0, lastStepAt: 0, rankAt: 0, rank: null };
 const escHtml = t => String(t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const myFaceSrc = () => faceOf(profile ? profile.nick : '사장님', myFace());
 const evSig = e => (e ? e.key : '');
 
 function mpSharedBegin(r) {
-  Object.assign(MPS, { room: r, myOk: 0, x: {}, spawn: [], gate: null, backup: null, lastFrame: Date.now(), fullAt: {}, rank: null });
+  Object.assign(MPS, { room: r, myOk: 0, okMsg: {}, x: {}, spawn: [], gate: null, backup: null, lastFrame: Date.now(), fullAt: {}, rank: null });
   VIS.cust = []; VIS.queue = []; VIS.pops = []; acc = 0; pauses.clear(); speed = r.speed || 1;
   ['startScreen', 'report', 'ledger', 'eventModal', 'settleModal', 'guide'].forEach(id => el(id).hidden = true);
   el('mpCard').hidden = false; el('mpCode').textContent = MP.sess.code;
@@ -1715,7 +1717,7 @@ function mpGateBlocked() {
   if (!MPS.gate) return false;
   const ps = MP.view ? MP.view.players : [];
   const here = new Set(ps.map(p => p.key)); here.add(mpKey());
-  const okOf = k => k === mpKey() ? MPS.myOk : ((ps.find(p => p.key === k) || {}).ok || 0);
+  const okOf = k => k === mpKey() ? MPS.myOk : Math.max((ps.find(p => p.key === k) || {}).ok || 0, MPS.okMsg[k] || 0);
   const w = settleWaiting(MPS.gate.m, here, okOf);
   MPS.gate.wait = w;
   if (!w.length || Date.now() - MPS.gate.since > SETTLE_WAIT_MS) { MPS.gate = null; MPS.dirty = true; return false; }
@@ -1773,7 +1775,8 @@ function mpOnMsg(m) {
       const err = m.name === 'quit' ? (mpRetire(m.from), null) : mpAct(m.from, m.name, m.args);
       MPS.dirty = true;
       if (err && m.id) MP.sess.send({ t: 'ack', to: m.from, id: m.id, err: String(err).slice(0, 120) });
-    } else if (m.t === 'need' && S.players[m.from] && now - (MPS.fullAt[m.from] || 0) > 800) { MPS.fullAt[m.from] = now; mpSendFull(m.from); }
+    } else if (m.t === 'ok' && S.players[m.from]) { MPS.okMsg[m.from] = Math.max(MPS.okMsg[m.from] || 0, Math.min(12, m.m | 0)); }
+    else if (m.t === 'need' && S.players[m.from] && now - (MPS.fullAt[m.from] || 0) > 800) { MPS.fullAt[m.from] = now; mpSendFull(m.from); }
     return;
   }
   if (m.t === 'bk') { MPS.backup = typeof m.snap === 'string' ? m.snap : null; return; }
@@ -1939,7 +1942,7 @@ async function mpResumeShared(o) {
   const me = { ...o.me, host: false }; delete me.room;
   await sess.rejoin(o.code, me, o.known || []);
   MP.sess = sess; MP.view = sess.view(); MP.game = true; gate = null;
-  Object.assign(MPS, { room: o.room, myOk: me.ok || 0, x: {}, spawn: [], gate: null, backup: null, lastFrame: Date.now(), fullAt: {}, rank: null, hostKey: null, tr: null });
+  Object.assign(MPS, { room: o.room, myOk: me.ok || 0, okMsg: {}, x: {}, spawn: [], gate: null, backup: null, lastFrame: Date.now(), fullAt: {}, rank: null, hostKey: null, tr: null });
   let full = null; try { full = JSON.parse(o.snap).client ? null : o.snap; } catch (e) { full = null; }
   if (!sess.view().host && full) {
     setS(restore(full));

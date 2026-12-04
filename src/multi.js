@@ -15,6 +15,8 @@ export const GATE_WAIT_MS = 60000;      // 월말에 다른 사장님을 이만�
 export const JOIN_TIMEOUT_MS = 6000;
 export const HOST_GRACE_MS = 5000;     // 방장이 안 보여도 이만큼은 기다린다 (연결 흔들림)
 const TRACK_GAP_MS = 1000;              // presence 갱신은 1초에 한 번까지 (마지막 값은 반드시 보낸다)
+// Supabase 무료 한도: presence 갱신은 클라이언트마다 30초에 5번. 넘기면 채널이 끊긴다 → 4번까지만 쓰고 나머지는 미룬다 (마지막 값은 반드시 보낸다)
+export const TRACK_LIMIT = { n: 4, ms: 30000 };
 const DIFFS = ['basic', 'hard', 'extreme'];
 export const ROOM_SPEEDS = [0, 1, 2, 4];
 export const TAUNT_GAP_MS = 3000;       // 한마디는 3초에 한 번까지
@@ -226,8 +228,10 @@ export function rankSpread(rows) {
 /* ---------- 방 세션 ----------
    transport.join(topic, { key, onSync(states), onStatus(status) }) → { track(payload), untrack(), leave() } */
 export class RoomSession {
-  constructor({ transport, key, onChange = () => {}, onStart = () => {}, onClosed = () => {}, onStatus = () => {}, onSay = () => {}, onMsg = () => {}, onHostGone = () => {}, hostGraceMs = HOST_GRACE_MS }) {
+  constructor({ transport, key, onChange = () => {}, onStart = () => {}, onClosed = () => {}, onStatus = () => {}, onSay = () => {}, onMsg = () => {}, onHostGone = () => {}, hostGraceMs = HOST_GRACE_MS, trackLimit }) {
     Object.assign(this, { transport, key, onChange, onStart, onClosed, onStatus, onSay, onMsg, onHostGone, hostGraceMs });
+    this.trackLimit = trackLimit !== undefined ? trackLimit : transport && transport.kind === 'supabase' ? TRACK_LIMIT : null;
+    this.trackLog = [];
     this.saySeen = {}; this.sayAt = 0; this.sayN = 0;
     this.ch = null; this.lobby = null; this.code = null; this.me = null; this.states = {}; this.known = {};
     this.started = false; this.closed = false; this.lastTrack = 0; this.trackTimer = null; this.hostGoneTimer = null; this.lobbyN = 0;
@@ -246,7 +250,11 @@ export class RoomSession {
       this.ch = this.transport.join(ROOM_TOPIC(code), {
         key: this.key,
         onSync: states => { this._sync(states); if (subscribed) done(); },
-        onMsg: m => { if (!this.closed && m && typeof m === 'object' && typeof m.from === 'string' && m.from !== this.key) this.onMsg(m); },
+        onMsg: m => {
+          if (this.closed || !m || typeof m !== 'object' || typeof m.from !== 'string' || m.from === this.key) return;
+          if (m.t === 'say') return this._sayMsg(m);
+          this.onMsg(m);
+        },
         onStatus: (status) => {
           if (status === 'SUBSCRIBED') { if (subscribed && this.me && !this.closed) this._track(true); subscribed = true; }   // 다시 이어졌으면 내 상태를 다시 올린다
           else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') { if (first) done(new Error('실시간 서버에 연결하지 못했다. 잠시 뒤 다시 해 보자.')); }
@@ -260,6 +268,7 @@ export class RoomSession {
     if (Object.keys(this.states).length) { await this.leave(); const e = new Error('같은 코드의 방이 이미 있다.'); e.retry = true; throw e; }
     const r = cleanRoom({ ...room, phase: 'wait', startAt: Date.now() });
     this.me = { ...me, host: true, joinedAt: Date.now(), phase: 'wait', room: r };
+    this.sayN = (me && me.say && me.say.n) || 0;   // 한마디 번호는 늘기만 한다
     await this._track(true);
     if (r.pub) {
       this.lobby = this.transport.join(LOBBY_TOPIC, { key: room.code, onSync: () => {} });
@@ -274,6 +283,7 @@ export class RoomSession {
     if (v.room.phase !== 'wait') return fail('이미 게임을 시작한 방이다.');
     if (v.players.length >= v.room.max) return fail('방이 가득 찼다.');
     this.me = { ...me, host: false, joinedAt: Date.now(), phase: 'wait' };
+    this.sayN = (me && me.say && me.say.n) || 0;
     await this._track(true);
   }
   // 다시 들어오기: 새로고침·연결 끊김 뒤 같은 key로 진행 중인 방에 돌아간다.
@@ -303,8 +313,16 @@ export class RoomSession {
     if (now - this.sayAt < TAUNT_GAP_MS) return false;
     this.sayAt = now; this.sayN += 1;
     this.me.say = { n: this.sayN, id, to: to || null };
-    this._track(true);
+    this.send({ t: 'say', ...this.me.say });   // 바로 보이게 메시지로 (presence는 한도 때문에 늦을 수 있다)
+    this._track(false);
     return true;
+  }
+  // 메시지로 온 한마디: presence로 같은 말이 늦게 와도 두 번 띄우지 않게 번호를 기억한다
+  _sayMsg(m) {
+    const p = roomView(this.states, this.key).players.find(x => x.key === m.from); if (!p) return;
+    const say = cleanSay(m); if (!say || say.n <= (this.saySeen[m.from] ?? -1)) return;
+    this.saySeen[m.from] = say.n;
+    this.onSay({ from: p, id: say.id, to: say.to, toMe: say.to === this.key });
   }
   // 공유 시장 메시지 (방장 ↔ 사장님). 보낸 사람 key를 붙인다
   send(m) {
@@ -336,9 +354,15 @@ export class RoomSession {
   _track(now) {
     if (!this.ch || this.closed) return Promise.resolve();
     clearTimeout(this.trackTimer);
-    const wait = now ? 0 : Math.max(0, this.lastTrack + TRACK_GAP_MS - Date.now());
+    let wait = now ? 0 : Math.max(0, this.lastTrack + TRACK_GAP_MS - Date.now());
+    const L = this.trackLimit;
+    if (L) {
+      const t = Date.now(); this.trackLog = this.trackLog.filter(x => t - x < L.ms);
+      if (this.trackLog.length >= L.n) wait = Math.max(wait, this.trackLog[0] + L.ms - t + 50);
+    }
     if (wait > 0) { this.trackTimer = setTimeout(() => this._track(true), wait); return Promise.resolve(); }
     this.lastTrack = Date.now();
+    if (this.trackLimit) this.trackLog.push(this.lastTrack);
     return Promise.resolve(this.ch.track({ ...this.me })).catch(() => {});
   }
   _announce() {
@@ -358,8 +382,8 @@ export class RoomSession {
     for (const p of v.players) {
       if (p.key === this.key) continue;
       const seen = this.saySeen[p.key], n = p.say ? p.say.n : 0;
-      this.saySeen[p.key] = n;
-      if (seen !== undefined && p.say && n !== seen) this.onSay({ from: p, id: p.say.id, to: p.say.to, toMe: p.say.to === this.key });
+      this.saySeen[p.key] = seen === undefined ? n : Math.max(seen, n);   // 메시지로 먼저 받은 말은 다시 띄우지 않는다
+      if (seen !== undefined && p.say && n > seen) this.onSay({ from: p, id: p.say.id, to: p.say.to, toMe: p.say.to === this.key });
     }
     for (const k of Object.keys(this.known)) {
       if (here.has(k)) continue;

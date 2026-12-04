@@ -260,3 +260,32 @@ test('다시 들어오기: 같은 key로 진행 중인 방에 돌아가면 다�
   assert.equal(A2.s.say('p_calm', null, Date.now() + 10000), true); assert.equal(A2.s.me.say.n, 2);   // 저장한 말 번호 다음부터
   await Promise.all([H.s.leave(), A2.s.leave()]);
 });
+
+test('presence 갱신 한도: 정해진 시간에 n번까지만, 마지막 값은 늦게라도 보낸다', async () => {
+  const sent = [];
+  const fake = { kind: 'supabase', join: (topic, { onSync, onStatus }) => { setTimeout(() => { onStatus('SUBSCRIBED'); onSync({}); }, 5); return { track: p => { sent.push({ ...p, at: Date.now() }); }, untrack() {}, leave() {}, send() {} }; } };
+  const s = new RoomSession({ transport: fake, key: 'hhhhhhhh', trackLimit: { n: 2, ms: 400 } });
+  await s.create({ code: makeCode(), name: '한도', max: 2, diff: 'basic', market: 'rand', seed: 1, pub: false }, { nick: 'h', q: 5, b: 5, ready: false });
+  for (let i = 0; i < 6; i++) s.report({ g: i }, true);
+  assert.equal(sent.length, 2, '한도까지만 바로 보낸다');
+  await sleep(500);
+  assert.equal(sent.length, 3); assert.equal(sent[2].g, 5, '미룬 뒤 마지막 값을 보낸다');
+  assert.ok(sent[2].at - sent[0].at >= 400);
+  await s.leave();
+  const s2 = new RoomSession({ transport: fake, key: 'kkkkkkkk' });
+  assert.deepEqual(s2.trackLimit, { n: 4, ms: 30000 }, 'Supabase는 30초에 4번 (무료 한도 5번)');
+});
+
+test('한마디는 메시지로 바로 가고, presence로 다시 와도 한 번만', async () => {
+  const code = makeCode(), heard = [];
+  const H = player('host'), A = player('amy', { onSay: m => heard.push(m.id) });
+  await H.s.create({ code, name: '말', max: 3, diff: 'basic', market: 'rand', seed: 1, pub: false }, H.me);
+  await A.s.join(code, A.me);
+  await until(() => A.s.view().players.length === 2 && H.s.view().players.length === 2);
+  H.s.lastTrack = Date.now() + 5000;   // presence가 늦는 상황
+  H.s.say('p_down');
+  await until(() => heard.length === 1);
+  await sleep(300);
+  assert.deepEqual(heard, ['p_down']);
+  await Promise.all([H.s.leave(), A.s.leave()]);
+});
