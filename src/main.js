@@ -2,7 +2,7 @@
 import {
   ADVISORS, BAL, ALLOC_B, ALLOC_Q, BANKRUPT_LINE, BASE, BASKET, CEO, CONTRACTS, CONV, CONV_BASE, CREDIT, D, DIFF, DPM, EMERG_LIMIT, EMERG_RATE, ENTRANTS, ENTRANT_IMG, ESC, FIXED, INV, MAIN_COLORS, MAX_RIVALS, MONTHS, PEVENTS, PHASES, RANDOM_EVENT_KEYS, REF, RIVAL_CEO, S, SAVE_KEY, SAVE_VER, SEC_DAY, SEGS, SEG_MIX, SHOCKS, TICKS, TRAFFIC, TRANS, UPC, addEffect, attract, avg, bankruptLine, bankruptRival, blankMon, borrow, canPay, clamp, companyValue, constructEntrant, contractAlive, contractMilestones, contractSegMod, creditLimit, dateLabel, dateOf, decideOne, effMul, effSum, endDay, endGame, endMonth, engineTick, evaluate, fixedCost, fmtM, fmtS, fmtWon, hasC, hooks, iga, inRecession, invCost, invDelay, invest, isPaused, josa, leadRival, locked, man, marketSize, mkEntrant, mkRival, newGame, news, openCount, openEntrant, openRivals, pauses, pct, pickPhase, priceOf, projectedMonth, rand, rand2, rand3, rand4, rand5, relShare, repay, resolveEvent, restore, rivalById, rivalDecide, rivalPrice, rivalSay, runScheduled, scheduleExtraEvents, segMix, segProbs, setPrice, setS, shownPrice, simulate, snapshot, startAttack, unitCost, worsenCredit,
 } from './engine.js';
-import { GATE_WAIT_MS, RoomSession, makeCode, startCheck, waitingFor, watchLobby } from './multi.js';
+import { FACE_N, GATE_WAIT_MS, RoomSession, TAUNTS, TAUNT_EMOTES, TAUNT_SHOW_MS, cleanFace, faceFromNick, makeCode, startCheck, tauntChoices, tauntText, waitingFor, watchLobby } from './multi.js';
 import { mpKey, mpMode, mpTransport } from './net.js';
 import { myPrice, myCostMul, choicesReview } from './engine.js';
 import { initChoices, renderChoices, renderPolicy, renderReview, choicesState } from './choices.js';
@@ -28,6 +28,12 @@ function makeFace(f) {
   else { p(4, 3, 8, 2, f.hair); p(4, 5, 1, 2, f.hair); p(11, 5, 1, 2, f.hair); }
   p(6, 7, 1, 1, '#1b1f2a'); p(9, 7, 1, 1, '#1b1f2a'); p(7, 10, 2, 1, '#a0604a');
   if (f.style === 3) { p(5, 7, 6, 1, '#1b1f2a'); p(6, 7, 1, 1, '#555'); p(9, 7, 1, 1, '#555'); }
+  // 소품 (프로필 사진 꾸미기): 1 선글라스 · 2 모자 · 3 리본 · 4 콧수염 · 5 헤드폰
+  if (f.acc === 1) { p(5, 6, 3, 2, '#14161c'); p(8, 6, 3, 2, '#14161c'); p(5, 6, 1, 1, '#6a7186'); p(8, 6, 1, 1, '#6a7186'); }
+  else if (f.acc === 2) { p(3, 1, 10, 3, '#c94b3c'); p(4, 0, 8, 1, '#c94b3c'); p(10, 3, 5, 1, '#9e3529'); }
+  else if (f.acc === 3) { p(9, 1, 2, 2, '#ff6fa8'); p(12, 1, 2, 2, '#ff6fa8'); p(11, 2, 1, 1, '#d94a86'); }
+  else if (f.acc === 4) { p(6, 9, 4, 1, '#3a2a1c'); p(5, 10, 1, 1, '#3a2a1c'); p(10, 10, 1, 1, '#3a2a1c'); }
+  else if (f.acc === 5) { p(3, 1, 10, 1, '#30343f'); p(2, 2, 1, 3, '#30343f'); p(13, 2, 1, 3, '#30343f'); p(2, 5, 2, 4, '#4a5060'); p(12, 5, 2, 4, '#4a5060'); }
   return c.toDataURL();
 }
 
@@ -978,18 +984,26 @@ const frontOpen = () => FRONT.some(id => !el(id).hidden);
 function showFront(id) { FRONT.concat(['startScreen']).forEach(x => { el(x).hidden = x !== id; }); if (id === 'modeScreen') renderResume(); if (id !== 'lobbyScreen') stopLobbyWatch(); }
 const FACE_BG = ['#f0b44c', '#a495ff', '#4cc9b0', '#f08cc0', '#b8e04a', '#ff7a5c', '#6fb3ff', '#e0c070'];
 const FACE_HAIR = ['#2b2f3a', '#3a2a1c', '#141414', '#d9a441', '#6b3b2a', '#1c1420'];
-function faceOf(nick) {
-  let h = 2166136261; for (const ch of nick) { h ^= ch.codePointAt(0); h = Math.imul(h, 16777619); }
-  h >>>= 0;
-  return makeFace({ bg: FACE_BG[h % FACE_BG.length], hair: FACE_HAIR[(h >>> 4) % FACE_HAIR.length], shirt: ['#2f7f70', '#7a3a62', '#4f6b1f', '#2b2f3a', '#3b3a68', '#6e4b33'][(h >>> 8) % 6], style: (h >>> 12) % 4 });
+const FACE_SHIRT = ['#2f7f70', '#7a3a62', '#4f6b1f', '#2b2f3a', '#3b3a68', '#6e4b33'];
+const FACE_STYLE = ['짧은 머리', '긴 머리', '뻗친 머리', '안경'];
+const FACE_ACC = ['없음', '선글라스', '모자', '리본', '콧수염', '헤드폰'];
+const faceCache = new Map();
+function faceImg(f) {
+  const k = f.join(','); if (faceCache.has(k)) return faceCache.get(k);
+  const src = makeFace({ bg: FACE_BG[f[0]], hair: FACE_HAIR[f[1]], shirt: FACE_SHIRT[f[2]], style: f[3], acc: f[4] });
+  faceCache.set(k, src); return src;
 }
+// 프로필 사진: 직접 꾸민 얼굴이 있으면 그것, 없으면 닉네임으로 정해지는 얼굴
+function faceOf(nick, face) { return faceImg(cleanFace(face) || faceFromNick(nick)); }
 let profile = store('capi.profile');
 if (!profile || typeof profile.nick !== 'string') profile = null;
+if (profile && profile.face && !cleanFace(profile.face)) delete profile.face;
+const myFace = () => (profile ? cleanFace(profile.face) || faceFromNick(profile.nick) : null);
 const NICK_OK = /^[가-힣A-Za-z0-9_ ]{2,10}$/;
 function setMini(box) {
   box.innerHTML = '';
   if (!profile) return;
-  const im = document.createElement('img'); im.alt = ''; im.src = faceOf(profile.nick);
+  const im = document.createElement('img'); im.alt = ''; im.src = faceOf(profile.nick, profile.face);
   const b = document.createElement('b'); b.textContent = profile.nick;
   const t = document.createElement('span'); t.textContent = '사장님';
   box.append(im, b, t);
@@ -997,18 +1011,18 @@ function setMini(box) {
 function syncProfileUI() {
   for (const id of ['modeMe', 'lobbyMe', 'roomMe', 'startMe']) setMini(el(id));
   el('meChip').hidden = !profile;
-  if (profile) { el('meChipImg').src = faceOf(profile.nick); el('meChipName').textContent = profile.nick; }
+  if (profile) { el('meChipImg').src = faceOf(profile.nick, profile.face); el('meChipName').textContent = profile.nick; }
 }
 function renderEntry(editing) {
   const known = !!profile && !editing;
   el('entryWelcome').hidden = !known; el('entryForm').hidden = known; el('entryChange').hidden = !known;
-  if (known) { el('entryMeImg').src = faceOf(profile.nick); el('entryMeName').textContent = profile.nick; }
+  if (known) { el('entryMeImg').src = faceOf(profile.nick, profile.face); el('entryMeName').textContent = profile.nick; }
   else { el('nickIn').value = profile ? profile.nick : ''; previewNick(); setTimeout(() => el('nickIn').focus({ preventScroll: true }), 0); }
   el('entryGo').textContent = known ? '입장하기' : '이 닉네임으로 입장';
 }
 function previewNick() {
   const v = el('nickIn').value.trim(), msg = el('nickMsg');
-  el('nickFace').src = faceOf(v || '?');
+  el('nickFace').src = faceOf(v || '?', profile && profile.face);
   if (!v) { msg.className = 'note'; msg.textContent = '가입 없이 닉네임만 정하면 바로 시작한다. 멀티플레이에서 다른 사람에게 보이는 이름이다.'; return false; }
   if (!NICK_OK.test(v)) { msg.className = 'note err'; msg.textContent = '2~10자의 한글·영문·숫자로 정해 주세요.'; return false; }
   msg.className = 'note'; msg.textContent = `거리에서 '${v} 사장님'으로 불린다. 얼굴은 닉네임에 따라 정해진다. (${[...v].length}/10자)`; return true;
@@ -1019,7 +1033,7 @@ el('entryChange').addEventListener('click', () => renderEntry(true));
 el('entryGo').addEventListener('click', () => {
   if (el('entryForm').hidden === false) {
     if (!previewNick()) { el('nickIn').focus(); return; }
-    profile = { nick: el('nickIn').value.trim(), since: profile ? profile.since : Date.now() };
+    profile = { nick: el('nickIn').value.trim(), since: profile ? profile.since : Date.now(), ...(profile && profile.face ? { face: profile.face } : {}) };
     store('capi.profile', profile);
   }
   syncProfileUI(); showFront('modeScreen');
@@ -1072,7 +1086,7 @@ const DEMO_PLAYERS = [
 
 /* ---------- 실시간 연결 (net.js · multi.js) ----------
    키(VITE_SUPABASE_URL·VITE_SUPABASE_ANON_KEY)가 없으면 MP.mode가 null이고, 로비·대기실은 예시 화면으로 남는다. */
-const MP = { mode: mpMode(), sess: null, view: null, game: false, lobbyW: null, lobbyWBusy: false, rooms: null, busy: false };
+const MP = { mode: mpMode(), sess: null, view: null, game: false, lobbyW: null, lobbyWBusy: false, rooms: null, busy: false, bubbles: {}, tauntTo: null };
 const MP_MODE_TEXT = { supabase: '실시간 연결', local: '개발용 연결 (같은 브라우저의 탭끼리)' };
 const mpGame = () => !!(MP.game && MP.sess && S && S.cfg.mp);
 function mpSetup() {
@@ -1088,9 +1102,10 @@ function newSession(t) {
     onStart: r => mpBegin(r),
     onClosed: msg => { MP.sess = null; MP.view = null; toast(msg); if (!el('roomScreen').hidden) { showFront('lobbyScreen'); renderLobby(); } },
     onStatus: st => { if ((st === 'CHANNEL_ERROR' || st === 'TIMED_OUT') && MP.sess && MP.sess.me) toast('실시간 연결이 흔들린다. 다시 잇는 중…'); },
+    onSay: m => tauntHeard(m),
   });
 }
-const meInfo = () => ({ nick: profile ? profile.nick : '사장님', q: room.alloc.q, b: room.alloc.b, ready: false });
+const meInfo = () => ({ nick: profile ? profile.nick : '사장님', face: myFace(), q: room.alloc.q, b: room.alloc.b, ready: false });
 async function startLobbyWatch() {
   if (!MP.mode || MP.lobbyW || MP.lobbyWBusy) return;
   MP.lobbyWBusy = true;
@@ -1106,6 +1121,7 @@ async function mpEnd() {
   MP.game = false; gate = null;
   el('mpCard').hidden = true; el('rpMpWrap').hidden = true; el('rpMpLeave').hidden = true;
   const s = MP.sess; MP.sess = null; MP.view = null;
+  MP.bubbles = {}; MP.tauntTo = null; renderTaunts(true); el('tauntFeed').innerHTML = '';
   if (s) await s.leave();
 }
 window.addEventListener('pagehide', () => { if (MP.sess) MP.sess.leave(); if (MP.lobbyW) MP.lobbyW.leave(); });
@@ -1202,8 +1218,8 @@ function syncRoomFromView() {
   Object.assign(room, { name: v.room.name, max: v.room.max, diff: v.room.diff, market: v.room.market, seed: v.room.seed, pub: v.room.pub, code: v.code, host: MP.sess.isHost, hostName: v.host.nick });
 }
 function roomPlayers() {
-  if (MP.sess) return (MP.view ? MP.view.players : []).map(p => ({ nick: p.nick, q: p.q, b: p.b, ready: p.ready, me: p.me, host: p.host }));
-  const me = { nick: profile ? profile.nick : '나', q: room.alloc.q, b: room.alloc.b, ready: room.ready, me: true, host: room.host };
+  if (MP.sess) return (MP.view ? MP.view.players : []).map(p => ({ key: p.key, nick: p.nick, face: p.face, q: p.q, b: p.b, ready: p.ready, me: p.me, host: p.host }));
+  const me = { key: mpKey(), nick: profile ? profile.nick : '나', face: myFace(), q: room.alloc.q, b: room.alloc.b, ready: room.ready, me: true, host: room.host };
   const others = room.demo ? DEMO_PLAYERS.filter(p => !profile || p.nick !== profile.nick) : [];
   let list;
   if (room.host) list = [me, ...others.slice(0, room.max - 1)];
@@ -1223,12 +1239,13 @@ function renderRoom() {
   const box = el('players'); box.innerHTML = '';
   for (const p of ps) {
     const d = document.createElement('div'); d.className = 'player' + (p.me ? ' me-p' : '');
-    const im = document.createElement('img'); im.alt = ''; im.src = faceOf(p.nick);
+    const im = document.createElement('img'); im.alt = ''; im.src = faceOf(p.nick, p.face);
     const info = document.createElement('div'); info.className = 'pinfo';
     const nm = document.createElement('span'); nm.className = 'pname'; nm.textContent = p.nick + (p.me ? ' (나)' : '');
     if (p.host) { const h = document.createElement('span'); h.className = 'host-tag'; h.textContent = '방장'; nm.append(h); }
     const meta = document.createElement('span'); meta.className = 'pmeta'; meta.textContent = `시작 포인트 품질 ${p.q ?? 5} · 브랜드 ${p.b ?? 5}`;
     info.append(nm, meta);
+    const say = bubbleOf(p); if (say) info.append(say);
     const pill = document.createElement('span'); pill.className = 'pill ' + (p.ready ? 'good' : ''); pill.textContent = p.ready ? '준비 완료' : '준비 중';
     d.append(im, info, pill); box.append(d);
   }
@@ -1260,11 +1277,12 @@ function renderRoom() {
   ps.forEach((p, i) => {
     const r = document.createElement('div'); r.className = 'rank-row' + (p.me ? ' me-r' : '');
     const a = document.createElement('span'); a.className = 'rk'; a.textContent = live ? '·' : i + 1;
-    const im = document.createElement('img'); im.alt = ''; im.src = faceOf(p.nick);
+    const im = document.createElement('img'); im.alt = ''; im.src = faceOf(p.nick, p.face);
     const n = document.createElement('span'); n.textContent = p.nick; n.style.overflow = 'hidden'; n.style.textOverflow = 'ellipsis'; n.style.whiteSpace = 'nowrap';
     const v = document.createElement('span'); v.className = 'num'; v.textContent = live ? '시작 전' : `${vals[i].toLocaleString('ko-KR')}만 · 5월`;
     r.append(a, im, n, v); rk.append(r);
   });
+  renderTaunts();
 }
 const mpReport = () => { if (MP.sess) MP.sess.report({ ready: room.ready, q: room.alloc.q, b: room.alloc.b }, true); };
 [['raQm', 'q', -1], ['raQp', 'q', 1], ['raBm', 'b', -1], ['raBp', 'b', 1]].forEach(([id, k, dv]) => el(id).addEventListener('click', () => {
@@ -1296,19 +1314,23 @@ function mpProgress(now) {
   const p = { phase: S.ended ? 'done' : 'play', g: S.g, m: S.months.length, value: Math.round(companyValue().value - companyValue().investorCut), ended: S.ended || null };
   if (S.ended) { const r = evaluate(), c = companyValue(); p.value = Math.round(r.value - c.investorCut); p.grade = r.grade; }
   MP.sess.report(p, now);
+  renderTaunts();
 }
 function rankList(box, rows) {
   box.innerHTML = '';
   for (const p of rows) {
     const r = document.createElement('div'); r.className = 'rank-row' + (p.me ? ' me-r' : '') + (p.gone ? ' gone' : '');
     const a = document.createElement('span'); a.className = 'rk'; a.textContent = p.rank;
-    const im = document.createElement('img'); im.alt = ''; im.src = faceOf(p.nick);
+    const im = document.createElement('img'); im.alt = ''; im.src = faceOf(p.nick, p.face);
     const n = document.createElement('span'); n.className = 'rk-name'; n.textContent = p.nick + (p.me ? ' (나)' : '') + (p.gone ? ' · 나감' : '');
     const v = document.createElement('span'); v.className = 'num';
     const val = p.value == null ? '-' : fmtM(p.value);
     v.textContent = p.ended === 'bankrupt' ? `파산 · ${p.m}월` : p.phase === 'done' ? `${val} · 끝${p.grade ? ' ' + p.grade : ''}` : `${val} · ${dateLabel(p.g)}`;
     if (p.ended === 'bankrupt') v.classList.add('neg');
-    r.append(a, im, n, v); box.append(r);
+    r.append(a, im, n, v);
+    const say = bubbleOf(p); if (say) { say.classList.add('in-rank'); r.append(say); }
+    if (!p.me && !p.gone && MP.sess) { r.classList.add('pickable'); r.title = '눌러서 이 사장님에게 한마디'; r.addEventListener('click', () => { MP.tauntTo = MP.tauntTo === p.key ? null : p.key; renderTaunts(true); tauntRefresh(); }); if (MP.tauntTo === p.key) r.classList.add('picked'); }
+    box.append(r);
   }
 }
 function renderMpRank() {
@@ -1320,7 +1342,7 @@ function renderReportRank() {
   if (!S || !S.cfg.mp || !MP.sess || !MP.view) { wrap.hidden = true; return; }
   wrap.hidden = false; el('rpMpLeave').hidden = false;
   el('rpMpTitle').textContent = `같은 시장 순위 · '${S.cfg.mp.name}' · 시장 ${S.cfg.seed}번`;
-  const rows = MP.view.rank; rankList(el('rpMpRank'), rows);
+  const rows = MP.view.rank; rankList(el('rpMpRank'), rows); renderTaunts();
   const playing = rows.filter(p => p.phase === 'play' && !p.gone).length;
   el('rpMpNote').textContent = playing ? `아직 영업 중인 사장님 ${playing}명 · 모두 끝나면 순위가 확정된다. 이 화면에서 기다리면 바로 바뀐다.` : '모두 끝났다. 최종 순위다. 등급(S~D)은 각자 같은 시장의 기준 가게와 비교한 것이다.';
 }
@@ -1328,6 +1350,7 @@ function mpChanged() {
   if (!el('roomScreen').hidden && MP.sess && !MP.sess.started) renderRoom();
   if (mpGame()) { renderMpRank(); gateTick(); }
   if (!el('report').hidden) renderReportRank();
+  renderTaunts();
 }
 // 월말 결산: 다른 사장님이 아직 그 달 말에 닿지 않았으면 기다린다 (최대 GATE_WAIT_MS, 그 뒤엔 혼자 넘어갈 수 있다)
 let gate = null;
@@ -1356,6 +1379,167 @@ function continueSettle() {
   gate = null; gateUI(null); closeSettle();
 }
 const soloCfg = () => { const { mp, noSave, ...c } = S.cfg; return c; };
+/* ---------- 도발 한마디: 프로필 사진 옆 말풍선 ----------
+   정해 둔 말 중에서 지금 상황(경기·순위·월말 대기·끝)에 맞는 것을 골라 보낸다. 순위판에서 사람을 누르면 그 사장님에게 콕 집어 보낸다.
+   받은 말은 그 사람 얼굴 옆 말풍선과 거리 장면 위 알림으로 5초 동안 뜬다. '한마디 끄기'로 받지도 보내지도 않는다. */
+let tauntMute = store('capi.tauntMute') === 1;
+let tauntSig = '', tauntCool = 0, tauntTimer = null;
+const BUBBLE_KEY = p => p.key || 'demo:' + p.nick;
+function bubbleOf(p) {
+  const b = MP.bubbles[BUBBLE_KEY(p)]; if (!b || b.until < Date.now()) return null;
+  const d = document.createElement('span'); d.className = 'say-bubble' + (b.toMe ? ' to-me' : '') + (b.emote ? ' emote' : ''); d.textContent = b.text;
+  return d;
+}
+function nickOfKey(k) {
+  if (!k) return null;
+  const p = (MP.view ? [...MP.view.players, ...MP.view.rank] : []).find(x => x.key === k);
+  return p ? p.nick : null;
+}
+function tauntRefresh() {
+  if (!el('roomScreen').hidden) renderRoom();
+  if (mpGame()) renderMpRank();
+  if (!el('report').hidden && S && S.cfg.mp) renderReportRank();
+}
+function showBubble(key, text, toMe, emote) {
+  MP.bubbles[key] = { text, toMe, emote, until: Date.now() + TAUNT_SHOW_MS };
+  tauntRefresh();
+  setTimeout(tauntRefresh, TAUNT_SHOW_MS + 60);
+}
+function feedPush(face, nick, text, cls) {
+  const box = el('tauntFeed'); if (!mpGame()) return;
+  const d = document.createElement('div'); d.className = 'tf-item' + (cls ? ' ' + cls : '');
+  const im = document.createElement('img'); im.alt = ''; im.src = face;
+  const b = document.createElement('b'); b.textContent = nick;
+  const t = document.createElement('span'); t.textContent = text;
+  d.append(im, b, t); box.append(d);
+  setTimeout(() => d.remove(), TAUNT_SHOW_MS);
+  while (box.children.length > 3) box.firstChild.remove();
+}
+function tauntHeard({ from, id, to, toMe }) {
+  if (tauntMute) return;
+  const toNick = toMe ? (profile ? profile.nick : '나') : nickOfKey(to);
+  const text = tauntText(id, toNick); if (!text) return;
+  const emote = TAUNT_EMOTES.includes(id);
+  MP.bubbles[from.key] = { text, toMe, emote, until: Date.now() + TAUNT_SHOW_MS };   // 바로 뒤 onChange가 다시 그린다
+  setTimeout(tauntRefresh, TAUNT_SHOW_MS + 60);
+  feedPush(faceOf(from.nick, from.face), from.nick, (to && !toMe && toNick && !text.includes(toNick) ? `→ ${toNick} · ` : '') + text, toMe ? 'to-me' : '');
+  hooks.sfx('taunt');
+}
+function tauntWhere() {
+  if (!el('roomScreen').hidden && (!MP.sess || !MP.sess.started)) return 'room';
+  if (MP.sess && S && S.cfg.mp && mpGame() && !S.ended) return 'game';
+  if (MP.sess && S && S.cfg.mp && !el('report').hidden) return 'done';
+  return null;
+}
+function tauntCtx(where) {
+  const others = MP.view ? (where === 'room' ? MP.view.players : MP.view.rank).filter(p => !p.me && !p.gone) : [];
+  if (MP.tauntTo && !others.some(p => p.key === MP.tauntTo)) MP.tauntTo = null;
+  const target = MP.tauntTo;
+  if (where === 'room') return { where, q: room.alloc.q, b: room.alloc.b, target, others };
+  const rows = MP.view ? MP.view.rank.filter(p => !p.gone) : [];
+  const i = rows.findIndex(p => p.me);
+  return {
+    where: where === 'game' && gate && gate.want ? 'gate' : where, phase: S.phase, rank: i + 1, n: rows.length,
+    above: i > 0 ? rows[i - 1].key : null, leader: rows[0] && !rows[0].me ? rows[0].key : null,
+    target, attack: S.rivals.some(r => r.attackLeft > 0), ended: S.ended || null, others,
+  };
+}
+function renderTaunts(force) {
+  const bar = el('tauntBar'), where = tauntWhere();
+  const slot = where === 'room' ? el('roomTauntSlot') : where === 'game' ? el('mpTauntSlot') : where === 'done' ? el('rpTauntSlot') : null;
+  if (!slot || (where !== 'room' && !MP.view)) { bar.hidden = true; tauntSig = ''; return; }
+  if (bar.parentElement !== slot) { slot.append(bar); force = true; }
+  bar.hidden = false;
+  const ctx = tauntCtx(where), live = !!MP.sess;
+  const lines = tauntMute ? [] : tauntChoices(ctx);
+  const sig = [where, tauntMute, tauntCool > Date.now(), ctx.target, ctx.others.map(p => p.key + p.nick).join('|'), lines.map(l => l.id + l.to).join('|')].join('#');
+  if (!force && sig === tauntSig) return;
+  tauntSig = sig;
+  const cool = tauntCool > Date.now();
+  el('tauntMute').textContent = tauntMute ? '한마디 켜기' : '한마디 끄기';
+  el('tauntBody').hidden = tauntMute;
+  const sel = el('tauntTo'); sel.innerHTML = '';
+  const all = document.createElement('option'); all.value = ''; all.textContent = '모두에게'; sel.append(all);
+  for (const p of ctx.others) { const o = document.createElement('option'); o.value = p.key || ''; o.textContent = `${p.nick} 사장님에게`; sel.append(o); }
+  sel.value = ctx.target || ''; sel.disabled = !live || !ctx.others.length;
+  const box = el('tauntLines'); box.innerHTML = '';
+  for (const l of lines) {
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'taunt-btn';
+    b.textContent = tauntText(l.id, l.to ? nickOfKey(l.to) || '상대' : null) || TAUNTS[l.id];
+    b.disabled = cool; b.addEventListener('click', () => tauntSend(l.id, l.to)); box.append(b);
+  }
+  const eb = el('tauntEmotes'); eb.innerHTML = '';
+  for (const id of TAUNT_EMOTES) { const b = document.createElement('button'); b.type = 'button'; b.className = 'taunt-emo'; b.textContent = TAUNTS[id]; b.disabled = cool; b.addEventListener('click', () => tauntSend(id, ctx.target)); eb.append(b); }
+  el('tauntNote').textContent = !live ? '미리보기 · 예시 참가자가 대꾸한다. 실시간 방에서는 같은 방 사람 모두에게 보인다.'
+    : ctx.target ? `${nickOfKey(ctx.target) || '상대'} 사장님에게 콕 집어 보낸다. 순위판에서 다시 누르면 모두에게.` : '정해진 말만 보낼 수 있다 · 3초에 한 번. 순위판에서 사장님을 누르면 그 사람에게 콕 집어 보낸다.';
+}
+function tauntSend(id, to) {
+  const text = tauntText(id, to ? nickOfKey(to) : null); if (!text) return;
+  if (MP.sess) {
+    if (!MP.sess.say(id, to)) return toast(`조금 있다가 (${Math.ceil(MP.sess.sayWait() / 1000)}초)`);
+  } else if (Date.now() < tauntCool) return;
+  tauntCool = Date.now() + 3000; clearTimeout(tauntTimer); tauntTimer = setTimeout(() => renderTaunts(true), 3020);
+  const toNick = to ? nickOfKey(to) : null;
+  showBubble(mpKey(), text, false, TAUNT_EMOTES.includes(id));
+  if (profile) feedPush(faceOf(profile.nick, profile.face), '나', (toNick && !text.includes(toNick) ? `→ ${toNick} · ` : '') + text, 'mine');
+  renderTaunts(true);
+  // 미리보기 방: 예시 참가자 한 명이 대꾸한다 (실시간 서버가 없을 때 모양 보기용)
+  if (!MP.sess && room.demo) {
+    const others = roomPlayers().filter(p => !p.me); if (!others.length) return;
+    const who = others[Math.floor(Math.random() * others.length)];
+    const pool = ['r_mine', 'k_catch', 'p_hold', 'e_smug', 'e_fire', 'e_sweat'];
+    setTimeout(() => { if (!el('roomScreen').hidden) { const rid = pool[Math.floor(Math.random() * pool.length)]; showBubble(BUBBLE_KEY(who), TAUNTS[rid], false, TAUNT_EMOTES.includes(rid)); hooks.sfx('taunt'); } }, 1300);
+  }
+}
+el('tauntTo').addEventListener('change', e => { MP.tauntTo = e.target.value || null; renderTaunts(true); tauntRefresh(); });
+el('tauntMute').addEventListener('click', () => { tauntMute = !tauntMute; store('capi.tauntMute', tauntMute ? 1 : 0); if (tauntMute) { MP.bubbles = {}; el('tauntFeed').innerHTML = ''; tauntRefresh(); } renderTaunts(true); });
+
+/* ---------- 프로필 사진 꾸미기 (픽셀 얼굴) ----------
+   배경·머리색·옷·머리 모양·소품을 고른다. 이 브라우저의 프로필에 저장되고, 멀티플레이에서 순위판·대기실·말풍선에 그대로 보인다. */
+let faceDraft = null;
+function faceRow(boxId, n, i, render) {
+  const box = el(boxId); box.innerHTML = '';
+  for (let v = 0; v < n; v++) {
+    const b = document.createElement('button'); b.type = 'button'; b.setAttribute('aria-pressed', String(faceDraft[i] === v));
+    render(b, v);
+    b.addEventListener('click', () => { faceDraft[i] = v; renderFaceEdit(); });
+    box.append(b);
+  }
+}
+function renderFaceEdit() {
+  el('faceBig').src = faceImg(faceDraft);
+  const sw = (list) => (b, v) => { b.className = 'face-sw'; b.style.background = list[v]; b.setAttribute('aria-label', `색 ${v + 1}`); };
+  const mini = (i, names) => (b, v) => { const f = [...faceDraft]; f[i] = v; const im = document.createElement('img'); im.alt = ''; im.src = faceImg(f); b.className = 'face-opt'; b.title = names[v]; b.append(im); };
+  faceRow('faceBg', FACE_N[0], 0, sw(FACE_BG));
+  faceRow('faceHair', FACE_N[1], 1, sw(FACE_HAIR));
+  faceRow('faceShirt', FACE_N[2], 2, sw(FACE_SHIRT));
+  faceRow('faceStyle', FACE_N[3], 3, mini(3, FACE_STYLE));
+  faceRow('faceAcc', FACE_N[4], 4, mini(4, FACE_ACC));
+}
+function openFaceEdit() {
+  if (!profile) return;
+  faceDraft = [...myFace()];
+  el('faceScreen').hidden = false; renderFaceEdit();
+}
+el('faceRandom').addEventListener('click', () => { faceDraft = FACE_N.map(n => Math.floor(Math.random() * n)); renderFaceEdit(); });
+el('faceReset').addEventListener('click', () => { faceDraft = faceFromNick(profile.nick); renderFaceEdit(); });
+el('faceCancel').addEventListener('click', () => { el('faceScreen').hidden = true; });
+el('faceSave').addEventListener('click', () => {
+  const f = cleanFace(faceDraft); if (!f || !profile) return;
+  const def = faceFromNick(profile.nick).join(',') === f.join(',');
+  if (def) delete profile.face; else profile.face = f;
+  store('capi.profile', profile);
+  el('faceScreen').hidden = true;
+  syncProfileUI();
+  if (MP.sess) MP.sess.report({ face: myFace() }, true);
+  if (!el('roomScreen').hidden) renderRoom();
+  if (mpGame()) renderMpRank();
+  if (!el('entryScreen').hidden) renderEntry(!el('entryForm').hidden);
+  toast('프로필 사진을 바꿨다.');
+});
+['meChip', 'lobbyFace', 'roomFace'].forEach(id => el(id).addEventListener('click', openFaceEdit));
+el('meChip').addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openFaceEdit(); } });
+
 el('rpMpLeave').addEventListener('click', async () => { el('report').hidden = true; await mpEnd(); showFront('lobbyScreen'); renderLobby(); });
 mpSetup();
 
@@ -1409,6 +1593,7 @@ const SYNTH = {
   shock:    { notes: [[110, 0, 0.35, 'sine', 0.12, 70], [330, 0.05, 0.2, 'triangle', 0.08], [247, 0.25, 0.3, 'triangle', 0.08]] },
   event:    { notes: [[660, 0, 0.1, 'triangle', 0.1], [880, 0.11, 0.16, 'triangle', 0.1]] },
   clear:    { notes: [[523, 0, 0.14, 'square', 0.06], [659, 0.14, 0.14, 'square', 0.06], [784, 0.28, 0.14, 'square', 0.06], [1047, 0.42, 0.45, 'square', 0.06]] },
+  taunt:    { gap: 0.6, notes: [[880, 0, 0.06, 'square', 0.035], [1175, 0.07, 0.09, 'square', 0.035]] },
   bankrupt: { notes: [[392, 0, 0.25, 'sawtooth', 0.06], [349, 0.25, 0.25, 'sawtooth', 0.06], [311, 0.5, 0.25, 'sawtooth', 0.06], [262, 0.75, 0.7, 'sawtooth', 0.06, 196]] },
 };
 let actx = null; const synthLast = {};

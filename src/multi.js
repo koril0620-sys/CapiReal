@@ -16,6 +16,98 @@ export const JOIN_TIMEOUT_MS = 6000;
 export const HOST_GRACE_MS = 5000;     // 방장이 안 보여도 이만큼은 기다린다 (연결 흔들림)
 const TRACK_GAP_MS = 1000;              // presence 갱신은 1초에 한 번까지 (마지막 값은 반드시 보낸다)
 const DIFFS = ['basic', 'hard', 'extreme'];
+export const TAUNT_GAP_MS = 3000;       // 한마디는 3초에 한 번까지
+export const TAUNT_SHOW_MS = 5000;      // 받은 한마디(말풍선)가 떠 있는 시간
+
+/* ---------- 프로필 사진 (픽셀 얼굴) ----------
+   [배경, 머리색, 옷, 머리 모양, 소품]의 번호 다섯 개만 주고받는다. 그림은 각자 브라우저에서 같은 규칙으로 그린다. */
+export const FACE_N = [8, 6, 6, 4, 6];
+export function cleanFace(f) {
+  if (!Array.isArray(f) || f.length !== FACE_N.length) return null;
+  const out = f.map((v, i) => (Number.isInteger(v) && v >= 0 && v < FACE_N[i] ? v : -1));
+  return out.includes(-1) ? null : out;
+}
+// 닉네임으로 정해지는 기본 얼굴 (전부터 쓰던 규칙 그대로, 소품 없음)
+export function faceFromNick(nick) {
+  let h = 2166136261; for (const ch of String(nick)) { h ^= ch.codePointAt(0); h = Math.imul(h, 16777619); }
+  h >>>= 0;
+  return [h % FACE_N[0], (h >>> 4) % FACE_N[1], (h >>> 8) % FACE_N[2], (h >>> 12) % FACE_N[3], 0];
+}
+
+/* ---------- 도발 한마디 ----------
+   글은 정해 둔 목록에서만 고른다. 주고받는 건 번호(id)와 받는 사람(to)뿐이고, 받은 쪽은 자기 목록에서 글을 찾아 띄운다.
+   그래서 다른 브라우저가 아무 글자나 보내도 화면에는 목록에 있는 말만 뜬다. {who}는 받는 사람 닉네임. */
+export const TAUNTS = {
+  // 대기실
+  r_hi: '잘 부탁해요, 사장님들!',
+  r_ready: '준비 빨리 해요~ 손님 기다려요',
+  r_mine: '이번 판은 제가 가져갑니다',
+  r_brand: '브랜드에 몰빵했어요. 각오하세요',
+  r_quality: '품질로 승부합니다. 싸구려랑은 달라요',
+  // 경기
+  p_down: '경기가 안 좋으니 값 좀 내려볼까?',
+  p_hold: '불황엔 버티는 사람이 이기는 거예요',
+  p_cheap: '이 불황에 그 가격 받으시게요?',
+  p_up: '호황인데 값 좀 올려도 되겠죠?',
+  p_line: '우리 가게는 손님이 줄을 서네~',
+  p_calm: '조용할 때 투자해 두는 거죠',
+  p_war: '가격 전쟁이다! 다들 버텨요',
+  // 순위
+  k_top: '1등 자리 따뜻하네요~',
+  k_catch: '따라올 수 있으면 따라와 보세요',
+  k_chase: '{who} 사장님, 곧 따라잡습니다',
+  k_back: '아직 안 끝났습니다!',
+  k_late: '역전은 원래 막판에 하는 거죠',
+  // 콕 집어서
+  t_steal: '{who} 사장님 가게 손님, 제가 모셔갈게요',
+  t_price: '{who} 사장님, 그 가격이면 손님 다 뺏겨요~',
+  t_ok: '{who} 사장님 괜찮으세요? 😏',
+  t_gg: '{who} 사장님, 한 수 배웠습니다',
+  // 월말·끝
+  g_hurry: '결산 기다리는 중~ 빨리 와요!',
+  d_first: '먼저 끝냈어요. 천천히 오세요~',
+  d_bank: '파산했지만 마음만은 1등…',
+  d_gg: '좋은 승부였어요 👏',
+  // 이모티콘
+  e_smug: '😏', e_fire: '🔥', e_cry: '😭', e_clap: '👏', e_money: '💸', e_sweat: '😅',
+};
+export const TAUNT_EMOTES = ['e_smug', 'e_fire', 'e_cry', 'e_clap', 'e_money', 'e_sweat'];
+export const tauntNeedsWho = id => typeof TAUNTS[id] === 'string' && TAUNTS[id].includes('{who}');
+export function tauntText(id, who) {
+  const t = TAUNTS[id]; if (typeof t !== 'string') return null;
+  if (!t.includes('{who}')) return t;
+  return who ? t.replace('{who}', who) : null;
+}
+// 지금 상황에 맞는 한마디 (최대 6개). ctx: { where: room|game|gate|done, phase(0 호황~4 불황), rank, n, above, leader, target, q, b, attack, ended }
+// 돌려주는 값: [{ id, to }] — to는 받는 사람 key (없으면 모두에게)
+export function tauntChoices(ctx = {}) {
+  const t = ctx.target || null;   // 콕 집은 사람이 있으면 모든 말이 그 사람에게 간다
+  const out = [], add = (id, to = t) => { if (out.length < 6 && !out.some(o => o.id === id) && (!tauntNeedsWho(id) || to)) out.push({ id, to: to || null }); };
+  if (ctx.where === 'room') {
+    add('r_hi'); add('r_ready'); add('r_mine');
+    if ((ctx.b ?? 0) >= 7) add('r_brand'); if ((ctx.q ?? 0) >= 7) add('r_quality');
+    if (t) add('t_steal', t);
+    return out;
+  }
+  if (ctx.where === 'done') {
+    if (ctx.ended === 'bankrupt') add('d_bank'); else add('d_first');
+    add('d_gg'); if (t) { add('t_gg', t); add('t_ok', t); }
+    if (ctx.rank === 1 && ctx.n > 1) add('k_top');
+    return out;
+  }
+  if (ctx.where === 'gate') add('g_hurry');
+  if (t) { add('t_price', t); add('t_steal', t); }
+  if (ctx.attack) add('p_war');
+  const ph = ctx.phase ?? 2;
+  if (ph >= 3) { add('p_down'); add('p_hold'); if (t) add('p_cheap'); }
+  else if (ph <= 1) { add('p_up'); add('p_line'); }
+  else add('p_calm');
+  if (ctx.n > 1 && ctx.rank === 1) { add('k_top'); add('k_catch'); }
+  else if (ctx.n > 1 && ctx.rank === ctx.n) { add('k_back'); add('k_late'); if (ctx.leader) add('t_ok', ctx.leader); }
+  else if (ctx.above) add('k_chase', ctx.above);
+  add('r_mine'); add('k_late');
+  return out;
+}
 
 /* ---------- 받은 값 다듬기: 다른 브라우저가 보낸 값은 믿지 않고 모양만 맞춘다 ---------- */
 const num = (v, d = 0) => (typeof v === 'number' && Number.isFinite(v) ? v : d);
@@ -38,9 +130,20 @@ export function cleanPlayer(key, p) {
     g: Math.max(0, Math.floor(num(p.g))), m: Math.max(0, Math.min(12, Math.floor(num(p.m)))),
     value: num(p.value, null), ended: p.ended === 'clear' || p.ended === 'bankrupt' ? p.ended : null,
     grade: str(p.grade, 2) || null,
+    face: cleanFace(p.face),
+    say: cleanSay(p.say),
   };
   if (out.host) out.room = cleanRoom(p.room);
   return out;
+}
+
+// 한마디: 번호(n)가 바뀌면 새 말이다. 목록에 없는 id는 버린다
+export function cleanSay(s) {
+  if (!s || typeof s !== 'object' || typeof TAUNTS[s.id] !== 'string') return null;
+  const n = Math.floor(num(s.n, -1)); if (n < 0) return null;
+  const to = typeof s.to === 'string' && s.to.length <= 64 ? s.to : null;
+  if (tauntNeedsWho(s.id) && !to) return null;
+  return { n, id: s.id, to };
 }
 
 /* ---------- 방 상태 계산 ---------- */
@@ -82,8 +185,9 @@ export function lobbyRooms(states) {
 /* ---------- 방 세션 ----------
    transport.join(topic, { key, onSync(states), onStatus(status) }) → { track(payload), untrack(), leave() } */
 export class RoomSession {
-  constructor({ transport, key, onChange = () => {}, onStart = () => {}, onClosed = () => {}, onStatus = () => {}, hostGraceMs = HOST_GRACE_MS }) {
-    Object.assign(this, { transport, key, onChange, onStart, onClosed, onStatus, hostGraceMs });
+  constructor({ transport, key, onChange = () => {}, onStart = () => {}, onClosed = () => {}, onStatus = () => {}, onSay = () => {}, hostGraceMs = HOST_GRACE_MS }) {
+    Object.assign(this, { transport, key, onChange, onStart, onClosed, onStatus, onSay, hostGraceMs });
+    this.saySeen = {}; this.sayAt = 0; this.sayN = 0;
     this.ch = null; this.lobby = null; this.code = null; this.me = null; this.states = {}; this.known = {};
     this.started = false; this.closed = false; this.lastTrack = 0; this.trackTimer = null; this.hostGoneTimer = null; this.lobbyN = 0;
   }
@@ -136,6 +240,17 @@ export class RoomSession {
     Object.assign(this.me, patch);
     this._track(now);
   }
+  // 한마디 보내기 (목록에 있는 말만, TAUNT_GAP_MS에 한 번). 보냈으면 true
+  say(id, to = null, now = Date.now()) {
+    if (!this.me || this.closed || typeof TAUNTS[id] !== 'string') return false;
+    if (tauntNeedsWho(id) && !to) return false;
+    if (now - this.sayAt < TAUNT_GAP_MS) return false;
+    this.sayAt = now; this.sayN += 1;
+    this.me.say = { n: this.sayN, id, to: to || null };
+    this._track(true);
+    return true;
+  }
+  sayWait(now = Date.now()) { return Math.max(0, TAUNT_GAP_MS - (now - this.sayAt)); }
   // 방장: 시작. 랜덤 시장이면 여기서 번호를 정해 모두에게 같은 번호가 간다
   start(seed) {
     if (!this.isHost || this.started) return;
@@ -172,6 +287,13 @@ export class RoomSession {
     // 한 번 본 참가자는 나가도 순위판에 남긴다 (게임 시작 뒤에만)
     const here = new Set(v.players.map(p => p.key));
     for (const p of v.players) this.known[p.key] = { ...p, me: p.key === this.key, gone: false };
+    // 새 한마디: 처음 본 사람의 지난 말은 띄우지 않는다 (들어오기 전에 한 말)
+    for (const p of v.players) {
+      if (p.key === this.key) continue;
+      const seen = this.saySeen[p.key], n = p.say ? p.say.n : 0;
+      this.saySeen[p.key] = n;
+      if (seen !== undefined && p.say && n !== seen) this.onSay({ from: p, id: p.say.id, to: p.say.to, toMe: p.say.to === this.key });
+    }
     for (const k of Object.keys(this.known)) {
       if (here.has(k)) continue;
       if (this.started || this.known[k].phase !== 'wait') this.known[k] = { ...this.known[k], gone: true };

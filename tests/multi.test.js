@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { RoomSession, localTransport, roomView, rankRows, waitingFor, startCheck, lobbyRooms, watchLobby, cleanRoom, makeCode, codeOk } from '../src/multi.js';
+import { RoomSession, localTransport, roomView, rankRows, waitingFor, startCheck, lobbyRooms, watchLobby, cleanRoom, cleanPlayer, cleanFace, faceFromNick, FACE_N, TAUNTS, TAUNT_GAP_MS, tauntChoices, tauntText, makeCode, codeOk } from '../src/multi.js';
 import { simulate, companyValue, evaluate, newGame, engineTick, setS, S } from '../src/engine.js';
 
 const sleep = ms => new Promise(r => setTimeout(r, ms));
@@ -134,4 +134,66 @@ test('공개 방은 로비 목록에 보이고, 시작하면 목록에서 빠진
   H.s.start(999);
   await until(() => !rooms.some(r => r.code === code));
   await Promise.all([H.s.leave(), w.leave()]);
+});
+
+// ---------- 프로필 사진 · 도발 한마디 ----------
+test('프로필 사진: 번호 다섯 개만 받고, 범위를 벗어나면 버린다. 기본은 닉네임으로 정해진다', () => {
+  assert.deepEqual(cleanFace([7, 5, 5, 3, 5]), [7, 5, 5, 3, 5]);
+  assert.equal(cleanFace([8, 0, 0, 0, 0]), null); assert.equal(cleanFace([0, 0, 0, 0]), null);
+  assert.equal(cleanFace(['<img>', 0, 0, 0, 0]), null); assert.equal(cleanFace('data:image/png;base64,AAAA'), null);
+  const f = faceFromNick('민지');
+  assert.deepEqual(f, faceFromNick('민지')); assert.ok(cleanFace(f)); assert.equal(f[4], 0); assert.equal(f.length, FACE_N.length);
+  assert.equal(cleanPlayer('a', { nick: 'x', face: [1, 2, 3, 3, 9] }).face, null);
+  assert.deepEqual(cleanPlayer('a', { nick: 'x', face: [1, 2, 3, 3, 4] }).face, [1, 2, 3, 3, 4]);
+});
+
+test('한마디: 목록에 없는 말·대상 없는 콕 집기는 받지 않는다 (남이 보낸 글자를 그대로 띄우지 않는다)', () => {
+  assert.equal(cleanPlayer('a', { nick: 'x', say: { n: 1, id: 'p_down' } }).say.id, 'p_down');
+  assert.equal(cleanPlayer('a', { nick: 'x', say: { n: 1, id: 'hack', t: '<script>' } }).say, null);
+  assert.equal(cleanPlayer('a', { nick: 'x', say: { n: 1, id: 'toString' } }).say, null);
+  assert.equal(cleanPlayer('a', { nick: 'x', say: { n: 1, id: 't_steal' } }).say, null);
+  assert.equal(cleanPlayer('a', { nick: 'x', say: { n: 2, id: 't_steal', to: 'b' } }).say.to, 'b');
+  assert.equal(tauntText('t_steal', '민지'), '민지 사장님 가게 손님, 제가 모셔갈게요');
+  assert.equal(tauntText('t_steal', null), null);
+});
+
+test('한마디 고르기: 불황엔 "값 좀 내려볼까", 1등은 여유, 꼴찌는 역전, 콕 집으면 그 사람에게', () => {
+  const ids = c => tauntChoices(c).map(o => o.id);
+  assert.ok(ids({ where: 'game', phase: 4, rank: 2, n: 3 }).includes('p_down'));
+  assert.ok(ids({ where: 'game', phase: 0, rank: 2, n: 3 }).includes('p_up'));
+  assert.ok(!ids({ where: 'game', phase: 0, rank: 2, n: 3 }).includes('p_down'));
+  assert.ok(ids({ where: 'game', phase: 2, rank: 1, n: 3 }).includes('k_top'));
+  assert.ok(ids({ where: 'game', phase: 2, rank: 3, n: 3 }).includes('k_back'));
+  assert.ok(ids({ where: 'gate', phase: 2, rank: 2, n: 3 }).includes('g_hurry'));
+  assert.ok(ids({ where: 'room', b: 8 }).includes('r_brand'));
+  assert.ok(ids({ where: 'done', ended: 'bankrupt' }).includes('d_bank'));
+  const chase = tauntChoices({ where: 'game', phase: 2, rank: 2, n: 3, above: 'top' }).find(o => o.id === 'k_chase');
+  assert.equal(chase.to, 'top');
+  const aimed = tauntChoices({ where: 'game', phase: 3, rank: 2, n: 3, target: 'b' });
+  assert.ok(aimed.length <= 6 && aimed.every(o => o.to === 'b' || o.id === 'k_chase'));
+  for (const c of [{ where: 'game' }, { where: 'room' }, { where: 'done' }, { where: 'gate', target: 'z' }]) for (const o of tauntChoices(c)) assert.ok(tauntText(o.id, o.to ? 'X' : null), o.id);
+  assert.ok(Object.values(TAUNTS).every(t => [...t].length <= 30));
+});
+
+test('한마디 주고받기: 새로 한 말만 전해지고, 3초에 한 번까지', async () => {
+  const code = makeCode();
+  const heard = [];
+  const H = player('host'), A = player('amy', { onSay: m => heard.push(m) });
+  await H.s.create({ code, name: '말', max: 3, diff: 'basic', market: 'rand', seed: 1, pub: false }, { ...H.me, say: { n: 9, id: 'r_hi' } });
+  await A.s.join(code, A.me);
+  await until(() => A.s.view().players.length === 2);
+  await new Promise(r => setTimeout(r, 250));
+  assert.equal(heard.length, 0);   // 들어오기 전에 한 말은 띄우지 않는다
+  assert.equal(H.s.say('p_down'), true);
+  assert.equal(H.s.say('p_up'), false);   // 3초 안에 또 보내면 막힌다
+  assert.ok(H.s.sayWait() > 0 && H.s.sayWait() <= TAUNT_GAP_MS);
+  await until(() => heard.length === 1);
+  assert.equal(heard[0].id, 'p_down'); assert.equal(heard[0].from.key, 'host'); assert.equal(heard[0].toMe, false);
+  assert.equal(H.s.say('t_steal', 'amy', Date.now() + TAUNT_GAP_MS + 10), true);
+  await until(() => heard.length === 2);
+  assert.equal(heard[1].toMe, true);
+  assert.equal(H.s.say('nope', null, Date.now() + 99999), false);
+  await new Promise(r => setTimeout(r, 300));
+  assert.equal(heard.length, 2);   // 같은 말이 presence로 다시 와도 한 번만
+  await Promise.all([H.s.leave(), A.s.leave()]);
 });
