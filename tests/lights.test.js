@@ -1,11 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { lightOn, stepLight, litShown, SHUT_AT, HOURS_POP } from '../src/lights.js';
+import { lightOn, stepLight, litShown, SHUT_AT } from '../src/lights.js';
 import { HOURS } from '../src/engine.js';
 
 test('영업시간마다 불 끄는 시각: 단축 < 기본 < 연장', () => {
   assert.ok(SHUT_AT.short < SHUT_AT.normal && SHUT_AT.normal < SHUT_AT.long);
-  for (const k of Object.keys(HOURS)) { assert.ok(k in SHUT_AT, k); assert.ok(HOURS_POP[k], k); }
+  for (const k of Object.keys(HOURS)) { assert.ok(k in SHUT_AT, k); }
 });
 test('낮에는 영업시간과 관계없이 모두 불이 켜져 있다', () => {
   for (const h of ['short', 'normal', 'long']) for (const f of [0.05, 0.25, 0.45, 0.55]) assert.equal(lightOn(h, f), true, `${h} ${f}`);
