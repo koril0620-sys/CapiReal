@@ -186,7 +186,7 @@ export const invDelay = kind => INV[kind].half ? Math.ceil(D().delay / 2) : D().
 
 /* ---------- 경영 선택지 (밸런스 값은 BAL처럼 여기서 조정) ----------
    attract: 내 가게 매력 배율 · seg: 손님 유형별 매력 배율 · costMul: 개당 원가 배율 · fixed: 월 고정비 증감 · qAdd: 손님이 느끼는 품질 */
-// ③ 월초 경영 방침: 달마다 한 번 고른다 (기회비용 — 하나를 잡으면 다른 하나를 놓는다)
+// ③ 경영 방침: 언제든 바꿀 수 있고 확정한 날부터 적용된다 (기회비용 — 하나를 잡으면 다른 하나를 놓는다)
 export const POLICIES = {
   balance: { name: '기본 운영', desc: '특별히 힘주는 곳 없이 평소대로.', short: '변화 없음' },
   cost:    { name: '원가 관리', desc: '재료 낭비를 줄이고 서비스를 간소화한다.', short: '원가 −3% · 매력 −5%', costMul: 0.97, attract: 0.95 },
@@ -998,11 +998,11 @@ export function interestNow() {
   const me = S.me, soft = Math.min(me.soft || 0, me.debt);
   return (me.debt - soft) * Math.max(0.002, 0.01 + D().rateAdd / 12 + effSum('rate')) + soft * FUNDS.policy.rate + me.emerg * EMERG_RATE;
 }
-// ③ 월초 경영 방침: 한 달에 한 번 (결산 창에서 고른다)
+// ③ 경영 방침은 setPolicy (위) — 게임 중 언제든, 화면에서 확정을 눌러야 적용
 export function setPolicy(key) {
   if (!POLICIES[key]) return '없는 방침이다.';
   if (S.me.policy === key) return null;
-  if (S.me.policyM === S.months.length) return '경영 방침은 한 달에 한 번만 바꿀 수 있다.';
+  // 달 중간에도 바꿀 수 있다 (화면에서는 '방침 확정'을 눌러야 여기까지 온다). 추가 고정비는 틱마다 나눠 붙으니 바꾼 날부터 계산된다
   S.me.policy = key; S.me.policyM = S.months.length;
   S.decisions.push({ g: S.g, kind: 'policy', text: `경영 방침: ${POLICIES[key].name}` });
   news(`이번 달 경영 방침을 '${POLICIES[key].name}'(으)로 정했다. ${POLICIES[key].short}.`, 'me');

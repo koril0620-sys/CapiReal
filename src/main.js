@@ -334,15 +334,15 @@ hooks.banner = row => {
   const pc = el('stPhase');
   pc.textContent = row.next !== row.phase ? `다음 달 경기: ${PHASES[row.phase].name} → ${PHASES[row.next].name}` : `다음 달 경기: ${PHASES[row.next].name} 유지`;
   pc.className = 'chip ph-' + row.next;
+  renderSettleTiles(row, prev);
   kv(el('stPL'), [
     ['매출', fmtM(row.rev)], ['원가(변동비)', '−' + fmtM(row.var)], ['고정비', '−' + fmtM(row.fixed)], ['이자', man(row.interest) ? '−' + fmtM(row.interest) : '0만'], ...(row.deposit ? [['예금 이자 (무차입 계약)', '+' + fmtM(row.deposit), 'pos']] : []),
-    ['영업이익', fmtS(row.op), row.op >= 0 ? 'pos' : 'neg'], ['투자·기타 지출', row.invest ? '−' + fmtM(row.invest) : '0만'],
+    ['영업이익', fmtS(row.op), (row.op >= 0 ? 'pos' : 'neg') + ' tot'], ['투자·기타 지출', row.invest ? '−' + fmtM(row.invest) : '0만'],
   ]);
   kv(el('stState'), [
-    ['월말 현금', fmtM(row.cash)], ['순자산', fmtM(row.capital), row.capital < 0 ? 'neg' : ''],
-    ['점유율', pct(row.share) + (prev ? ` (지난달 ${pct(prev.share)})` : '') + (row.n > 2.05 ? ` · 공정 몫 ${pct(1 / row.n)}` : '')],
+    ['월말 현금', fmtM(row.cash)], ['빚 (대출+긴급)', fmtM(row.debt), row.debt > 0 ? '' : 'pos'],
     ['거리의 가게', `${Math.round(row.n)}곳 · 경쟁 ${row.tier}단계`],
-    ['파산선까지 여유', fmtM(row.margin) + (prev ? ` (지난달 ${fmtM(prev.margin)})` : ''), row.margin < 10000000 ? 'neg' : row.margin < 25000000 ? '' : 'pos'],
+    ['공정 몫', pct(1 / row.n)],
     ['신용등급', CREDIT[S.me.credit].g],
   ]);
   kv(el('stCust'), [
@@ -359,13 +359,30 @@ hooks.banner = row => {
   for (const it of S.log.filter(x => x.g >= from && x.g <= to).reverse()) { const d = document.createElement('div'); d.className = 'k-' + it.kind; const a = document.createElement('span'); a.textContent = dateLabel(Math.min(it.g, to - 1)); const b = document.createElement('span'); b.textContent = it.text; d.append(a, b); log.append(d); }
   if (!log.children.length) log.textContent = '특별한 일이 없었다.';
   S.settleOpen = row.m;   // 결산 창이 열린 채 새로고침해도 이어하기에서 다시 띄운다
-  lastSettleRow = row; resetAi('stAiBtn', 'stAi', '✨ 조언자에게 AI 조언 듣기');
   renderPolicy();
   pauses.add('settle');
   el('settleModal').hidden = false;
   el('stOk').focus({ preventScroll: true });
   gate = null; mpProgress(true);   // 멀티플레이: 이 달 말에 닿았다고 알린다
 };
+// 결산 맨 위 큰 숫자 4개: 영업이익 · 순자산 · 파산선까지 여유 · 점유율 (지난달과 비교)
+function renderSettleTiles(row, prev) {
+  const diff = (a, b, f) => { if (b == null) return '첫 달'; const d = a - b; return `지난달보다 ${d >= 0 ? '+' : '−'}${f(Math.abs(d))}`; };
+  const tiles = [
+    ['영업이익', fmtS(row.op), row.op >= 0 ? 'good' : 'bad', diff(row.op, prev && prev.op, fmtM)],
+    ['순자산 (현금 − 빚)', fmtM(row.capital), row.capital < 0 ? 'bad' : '', diff(row.capital, prev && prev.capital, fmtM)],
+    ['파산선까지 여유', fmtM(row.margin), row.margin < 10000000 ? 'bad' : row.margin < 25000000 ? 'warn' : 'good', `파산선 ${fmtM(bankruptLine())}`],
+    ['점유율', pct(row.share), row.share >= 1 / row.n ? 'good' : 'warn', diff(Math.round(row.share * 100), prev && Math.round(prev.share * 100), v => v + '%p') + ` · 공정 몫 ${pct(1 / row.n)}`],
+  ];
+  const box = el('stTiles'); box.innerHTML = '';
+  for (const [lb, v, cls, sub] of tiles) {
+    const t = document.createElement('div'); t.className = 'st-tile ' + cls;
+    const a = document.createElement('span'); a.className = 'lb'; a.textContent = lb;
+    const b = document.createElement('span'); b.className = 'v'; b.textContent = v;
+    const c = document.createElement('span'); c.className = 'sub'; c.textContent = sub;
+    t.append(a, b, c); box.append(t);
+  }
+}
 // 손님 유형표: 유형 · 거리 비중 · 내 점유율(막대) · 숫자
 function renderSegs(box, mix, share, prevShare) {
   let h = '<span class="h">유형</span><span class="h"></span><span class="h">거리 비중</span><span class="h">내 점유율</span>';
@@ -681,7 +698,7 @@ function renderLedger() {
       tip.style.left = x + 'px'; tip.style.top = y + 'px';
     });
   }, { passive: true });
-  addEventListener('scroll', () => { tip.hidden = true; }, { passive: true, capture: true });
+  for (const ev of ['scroll', 'mousedown', 'keydown']) addEventListener(ev, () => { tip.hidden = true; }, { passive: true, capture: true });
 })();
 
 /* ---------- AI 조언 (서버 /api/advisor) ----------
@@ -774,8 +791,6 @@ function wireAi(btnId, boxId, getPayload, kind, fallback) {
     }
   });
 }
-let lastSettleRow = null;
-wireAi('stAiBtn', 'stAi', () => monthPayload(lastSettleRow), 'month', () => `${lastSettleRow.m}월 영업이익 ${fmtS(lastSettleRow.op)}, 점유율 ${pct(lastSettleRow.share)}. 장부에서 지난달과 나란히 비교해 보자.`);
 wireAi('rpAiBtn', 'rpAi', () => finalPayload(evaluate()), 'final', () => el('rpBrief').textContent);
 wireAi('evAiBtn', 'evAi', eventPayload, 'event', () => `선택지마다 지금 드는 돈과 운에 맡기는 부분이 다르다. 현금 ${fmtM(S.me.cash)}, 파산선까지 ${fmtM(S.me.cash - S.me.debt - S.me.emerg - bankruptLine())}을 놓고 생각해 보자.`);
 wireAi('liveAiBtn', 'liveAi', livePayload, 'live', () => { const pm = projectedMonth(); return `이번 달 예상 영업이익 ${fmtS(pm.opEst)}, 오늘 점유율 ${pct(S.lastShare ?? 0.5)}. 경쟁사 가격과 내 원가를 나란히 보자.`; });

@@ -1,4 +1,4 @@
-/* 경영 선택지 화면: 판촉 행사 · 영업시간·인력 · 상품 구성 · 자금 조달 · 월초 경영 방침
+/* 경영 선택지 화면: 판촉 행사 · 영업시간·인력 · 상품 구성 · 자금 조달 · 경영 방침
    규칙은 모두 engine.js에 있다. 여기서는 버튼을 만들고 상태를 보여 주기만 한다.
    (main.js는 initChoices · renderChoices · renderPolicy · renderReview · choicesState만 부른다) */
 import {
@@ -7,9 +7,9 @@ import {
 } from './engine.js';
 
 let ctx = null, plArmed = 0;
-// 경영 방침은 칩으로 골라 두고 '방침 확정'을 눌러야 정해진다. 확정 전에는 몇 번이든 바꿔 고를 수 있다.
-let polDraft = null, polDraftM = -1;
-const draftPolicy = () => (S && polDraftM === S.months.length ? polDraft : null);
+// 경영 방침은 칩으로 골라 두고 오른쪽 '방침 확정'을 눌러야 정해진다. 게임 중 언제든 다시 고르고 확정할 수 있다.
+let polDraft = null;
+const draftPolicy = () => (S && polDraft && polDraft !== S.me.policy ? polDraft : null);
 // 누를 수 없는 버튼에는 이유를 붙여 둔다 (마우스를 올리면 index.html의 [data-why] 말풍선으로 보인다)
 function why(b, reason) {
   b.disabled = !!reason;
@@ -23,6 +23,9 @@ const CSS = `
 #choiceCard .ch-grid{display:grid;grid-template-columns:1.2fr 1fr 1fr;gap:12px}
 #choiceCard .ch-policy{grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px;border-top:1px solid var(--line);padding-top:8px}
 #choiceCard .ch-policy h4{margin:0}
+#choiceCard .ch-policy .note{flex:1 1 200px}
+.pol-row{display:flex;flex-wrap:wrap;align-items:center;gap:6px 10px}
+.pol-row .pol-confirm{margin-left:auto}
 #rpChoices{margin-top:10px}
 #rpChoices ul{margin:4px 0 0;padding-left:18px;display:grid;gap:3px}
 #choiceCard h4{margin:0 0 6px;font-size:12.5px;color:var(--muted);font-weight:600}
@@ -68,8 +71,8 @@ export function initChoices(c) {
       mk('div', {}, [mk('h4', { textContent: '판촉 행사' }), promoBtns, mk('div', { className: 'note ch-note', id: 'promoNote' })]),
       mk('div', {}, [mk('h4', { textContent: '영업시간 · 인력' }), chips('hoursChips', HOURS, k => act(() => setHours(k))), mk('div', { className: 'note ch-note', id: 'hoursNote' })]),
       mk('div', {}, [mk('h4', { textContent: `상품 구성 · 바꿀 때 ${fmtM(LINE_COST)}` }), chips('lineChips', LINES, k => act(() => setLine(k))), mk('div', { className: 'note ch-note', id: 'lineNote' })]),
-      mk('div', { className: 'ch-policy' }, [mk('h4', { textContent: '이번 달 경영 방침' }), chips('policyChipsCard', POLICIES, k => pickDraft(k)),
-        confirmBtn('policyOkCard', () => act(confirmPolicy)), mk('span', { className: 'note', id: 'policyNoteCard' })]),
+      mk('div', { className: 'ch-policy pol-row' }, [mk('h4', { textContent: '경영 방침' }), chips('policyChipsCard', POLICIES, k => pickDraft(k)),
+        mk('span', { className: 'note', id: 'policyNoteCard' }), confirmBtn('policyOkCard', () => act(confirmPolicy))]),
     ]),
   ]);
   el('controls').insertBefore(card, el('lockveil'));
@@ -95,20 +98,20 @@ export function initChoices(c) {
   });
   fundBox.append(pl, eq);
 
-  // ③ 월초 경영 방침: 결산 창 안
+  // ③ 경영 방침: 결산 창 안 (카드와 같은 규칙)
   const sheet = el('stOk').closest('.sheet'), foot = el('stOk').closest('.row-end');
   const pbox = mk('div', { id: 'stPolicyBox' }, [
-    mk('h4', { textContent: '다음 달 경영 방침 · 한 달에 한 번' }),
+    mk('h4', { textContent: '다음 달 경영 방침 · 게임 중에도 경영 선택 카드에서 바꿀 수 있다' }),
     // 결산 창은 어느 난도에서나 멈춘 채 고르는 자리라 정지 잠금을 걸지 않는다
-    chips('policyChips', POLICIES, k => pickDraft(k)),
-    confirmBtn('policyOk', () => { if (!S || S.ended) return; const err = confirmPolicy(); if (err) ctx.toast(err); renderPolicy(); ctx.updateHUD(); }),
+    mk('div', { className: 'pol-row' }, [chips('policyChips', POLICIES, k => pickDraft(k)),
+      confirmBtn('policyOk', () => { if (!S || S.ended) return; const err = confirmPolicy(); if (err) ctx.toast(err); renderPolicy(); ctx.updateHUD(); })]),
     mk('div', { className: 'note', id: 'policyNote' }),
   ]);
   sheet.insertBefore(pbox, foot);
   // 결산 창을 닫을 때 골라 두기만 하고 확정하지 않은 방침이 있으면 알려 준다 (적용하지 않는다)
   el('stOk').addEventListener('click', () => {
     const d = draftPolicy();
-    if (d && S && d !== S.me.policy && S.me.policyM !== S.months.length) ctx.toast(`'${POLICIES[d].name}'은(는) 확정하지 않아 적용되지 않았다. 경영 선택 카드에서 이번 달 안에 확정할 수 있다.`);
+    if (d) ctx.toast(`'${POLICIES[d].name}'은(는) 확정하지 않아 적용되지 않았다. 경영 선택 카드에서 언제든 확정할 수 있다.`);
   }, true);
 }
 
@@ -119,29 +122,26 @@ function confirmBtn(id, onClick) {
 }
 function pickDraft(k) {
   if (!S || S.ended) return;
-  if (S.me.policyM === S.months.length) { ctx.toast('경영 방침은 한 달에 한 번만 바꿀 수 있다.'); return; }
-  polDraft = k; polDraftM = S.months.length;
+  polDraft = k;
   renderPolicy(); renderChoices();
 }
 function confirmPolicy() {
   const k = draftPolicy();
   if (!k) return null;
   const err = setPolicy(k);
-  if (!err) { polDraft = null; polDraftM = -1; }
+  if (!err) polDraft = null;
   return err;
 }
 // 칩·확정 버튼·안내 문구를 한 번에 맞춘다 (결산 창과 경영 선택 카드가 같은 규칙)
 function syncPolicy(chipsId, okId, noteEl, longNote) {
-  const me = S.me, cur = me.policy || 'balance', used = me.policyM === S.months.length;
-  const draft = draftPolicy(), shown = draft || cur, p = POLICIES[shown] || POLICIES.balance;
-  const box = ctx.el(chipsId); press(box, shown);
-  box.querySelectorAll('button').forEach(b => why(b, used && b.dataset.key !== cur ? '이번 달 방침은 이미 확정했다. 다음 달 결산 때 다시 고를 수 있다.' : null));
-  const ok = ctx.el(okId), pending = !used && draft && draft !== cur;
-  why(ok, used ? '이번 달 방침은 이미 확정했다.' : pending ? null : '먼저 바꿀 방침을 고른다. 지금 방침 그대로면 확정할 필요가 없다.');
-  ok.className = pending ? 'primary pol-confirm' : 'ghost pol-confirm';
-  ok.textContent = used ? '확정됨' : '방침 확정';
+  const cur = S.me.policy || 'balance', draft = draftPolicy(), shown = draft || cur, p = POLICIES[shown] || POLICIES.balance;
+  press(ctx.el(chipsId), shown);
+  const ok = ctx.el(okId);
+  why(ok, draft ? null : '먼저 바꿀 방침을 고른다. 지금 방침 그대로면 확정할 필요가 없다.');
+  ok.className = draft ? 'primary pol-confirm' : 'ghost pol-confirm';
+  ok.textContent = draft ? `'${p.name}' 확정` : '방침 확정';
   noteEl.textContent = (longNote ? `${p.name}: ${p.desc} ${p.short}.` : `${p.short}.`)
-    + (used ? ' 이번 달 방침은 정해졌다.' : pending ? ` 아직 적용 전이다. '방침 확정'을 눌러야 정해진다 (지금은 ${(POLICIES[cur] || POLICIES.balance).name}).` : ' 칩으로 고르고 확정을 누른다. 고르지 않으면 지난달 방침이 이어진다.');
+    + (draft ? ` 아직 적용 전 · 오른쪽 확정을 눌러야 바뀐다 (지금은 ${(POLICIES[cur] || POLICIES.balance).name}).` : ' 적용 중 · 다른 방침을 고르고 확정하면 그날부터 바뀐다.');
 }
 
 export function renderPolicy() {
@@ -174,7 +174,7 @@ export function renderChoices() {
     : lwait > 0 ? `진열을 바꾼 지 얼마 안 됐다. 상품 구성은 바꾸고 ${LINE_CD}일 뒤에 다시 바꿀 수 있다 (${lwait}일 남음).`
     : me.cash < LINE_COST ? `현금이 부족하다. 진열 교체비 ${fmtM(LINE_COST)}이 필요하다 (지금 ${fmtM(me.cash)}).` : null));
   el('lineNote').textContent = `${ln.desc} ${ln.short}.` + (lwait > 0 ? ` ${lwait}일 뒤에 다시 바꿀 수 있다.` : '');
-  // 경영 방침 (카드 쪽: 한 달에 한 번, 결산 창에서 고른 것과 같은 규칙)
+  // 경영 방침 (카드 쪽: 언제든, 확정을 눌러야 적용)
   syncPolicy('policyChipsCard', 'policyOkCard', el('policyNoteCard'), false);
   // 은행 대출 안내: 정책자금은 은행 한도와 따로 센다
   const soft = Math.min(me.soft || 0, me.debt);
