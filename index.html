@@ -341,6 +341,12 @@ footer{color:var(--muted);font-size:12px;max-width:1180px;margin:4px auto 0}
 .stepper button:disabled{opacity:.35;cursor:not-allowed}
 .stepper .num{min-width:2ch;text-align:center;font-size:18px;color:var(--me)}
 .me-side{display:inline-flex;align-items:center;gap:10px}
+.mp-resume{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;background:var(--me-soft);border:1px solid rgba(240,180,76,.5);border-radius:12px;padding:10px 14px}
+.mp-rumor{color:var(--fg)}
+.mp-rumor b.up{color:var(--good)} .mp-rumor b.down{color:var(--bad)}
+.rank-row .idle{color:var(--warn);font-size:11px;margin-left:4px}
+#mpQuit.armed{color:var(--bad)}
+#raHint:empty{display:none}
 .me-chip[role=button]{cursor:pointer}
 /* 도발 한마디 · 말풍선 */
 .taunt-bar{display:grid;gap:8px;margin-top:10px;padding:10px 12px;background:var(--panel-2);border:1px solid var(--line);border-radius:12px}
@@ -464,8 +470,11 @@ footer{color:var(--muted);font-size:12px;max-width:1180px;margin:4px auto 0}
       <div class="card mp-card" id="mpCard" hidden>
         <h3>같은 시장 순위 <span class="pill good">방 <span id="mpCode"></span></span></h3>
         <div class="rank-list" id="mpRank"></div>
+        <div class="note mp-rumor" id="mpRumor" hidden></div>
+        <div class="note" id="mpSpread" hidden></div>
         <div id="mpTauntSlot"></div>
         <div class="note">기업가치 순 · 하루마다 갱신. 월말 결산은 모두 그 달 말에 닿아야 넘어간다.</div>
+        <div class="row-end"><button class="link-btn" type="button" id="mpQuit">기권하고 나가기</button></div>
       </div>
       <div class="card" id="cashCard">
         <div class="stat"><span class="lbl">현금</span><span class="pill" id="erosion" title="월말 순자산이 이 선 아래면 파산">파산선 −2,000만</span></div>
@@ -572,6 +581,7 @@ footer{color:var(--muted);font-size:12px;max-width:1180px;margin:4px auto 0}
     <div class="sheet-top"><button class="link-btn" type="button" id="lobbyBack">← 모드 선택</button><span class="me-side"><div class="me-mini" id="lobbyMe"></div><button class="link-btn" type="button" id="lobbyFace">프로필 사진</button></span></div>
     <div><h2>멀티플레이 · 같은 시장 대결</h2><p class="hero-sub">모두 같은 시장 번호로 동시에 시작해서 각자 자기 거리에서 영업한다. 경기 흐름·이벤트·새 경쟁사 순서가 똑같으니, 차이를 만드는 건 내 결정뿐이다.</p></div>
     <div class="preview-note" id="lobbyNote">디자인 미리보기 · 아래 공개 방과 참가자는 예시다.</div>
+    <div class="resume mp-resume" id="mpResumeBox" hidden><div><b>진행 중인 멀티 판이 있다</b><div class="note" id="mpResumeInfo"></div></div><div class="row-end"><button class="ghost" type="button" id="mpResumeDrop">버리기</button><button class="primary" type="button" id="mpResumeGo">다시 들어가기</button></div></div>
     <div class="lobby-grid">
       <section class="lobby-card">
         <h3>방 만들기</h3>
@@ -584,6 +594,8 @@ footer{color:var(--muted);font-size:12px;max-width:1180px;margin:4px auto 0}
         <div class="field-label">시장</div>
         <div class="chips" id="rmMarket"></div>
         <input class="text-in num-in" id="rmSeed" inputmode="numeric" maxlength="6" value="1024" hidden aria-label="시장 번호 (숫자만)">
+        <div class="field-label">배속</div>
+        <div class="chips" id="rmSpeed"></div>
         <label class="check"><input type="checkbox" id="rmPublic" checked> 공개 방 목록에 보이기</label>
         <button class="primary" type="button" id="rmCreate">방 만들기</button>
         <div class="note" id="rmMsg"></div>
@@ -632,6 +644,7 @@ footer{color:var(--muted);font-size:12px;max-width:1180px;margin:4px auto 0}
             <span>품질</span><button type="button" class="ghost" id="raQm" aria-label="품질 빼기">−</button><b class="num" id="raQ">5</b><button type="button" class="ghost" id="raQp" aria-label="품질 더하기">+</button>
             <span>브랜드</span><button type="button" class="ghost" id="raBm" aria-label="브랜드 빼기">−</button><b class="num" id="raB">5</b><button type="button" class="ghost" id="raBp" aria-label="브랜드 더하기">+</button>
           </div>
+          <div class="note" id="raHint"></div>
           <button class="primary" type="button" id="roomReady">준비 완료</button>
         </div>
         <div class="lobby-card rank-preview">
@@ -743,7 +756,7 @@ footer{color:var(--muted);font-size:12px;max-width:1180px;margin:4px auto 0}
 
 <!-- 도발 한마디 막대: 대기실·게임 중 순위 카드·결과 화면 중 보이는 자리로 옮겨 다닌다 -->
 <div class="taunt-bar" id="tauntBar" hidden>
-  <div class="taunt-head"><b>한마디</b><select id="tauntTo" aria-label="받는 사람"></select><button class="link-btn" type="button" id="tauntMute">한마디 끄기</button></div>
+  <div class="taunt-head"><b>한마디</b><select id="tauntTo" aria-label="받는 사람"></select><button class="link-btn" type="button" id="tauntMuteOne" hidden>이 사람 조용히</button><button class="link-btn" type="button" id="tauntMute">한마디 끄기</button></div>
   <div id="tauntBody">
     <div class="taunt-lines" id="tauntLines"></div>
     <div class="taunt-emos" id="tauntEmotes"></div>

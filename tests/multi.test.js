@@ -207,3 +207,56 @@ test('순위: 끝내지 않고 나간 사람은 끝까지 한 사람 아래, 파
   ]);
   assert.deepEqual(r.map(p => p.key), ['finGone', 'fin', 'left', 'bank']);
 });
+
+test('가격 비교 입소문: 다른 사장님 평균보다 싸면 손님 +, 비싸면 −, 최대 ±6%. 나간·끝난 사람은 뺀다', async () => {
+  const { rumor, RUMOR_MAX } = await import('../src/multi.js');
+  const ps = [{ key: 'me', phase: 'play', price: 10000 }, { key: 'a', phase: 'play', price: 11000 }, { key: 'b', phase: 'play', price: 11000 }, { key: 'gone', phase: 'play', price: 5000, gone: true }, { key: 'done', phase: 'done', price: 5000, ended: 'clear' }];
+  const r = rumor(10000, ps, 'me');
+  assert.equal(r.n, 2); assert.equal(r.avg, 11000); assert.ok(r.mul > 1 && r.mul <= 1 + RUMOR_MAX);
+  assert.ok(Math.abs(r.mul - (1 + (1000 / 11000) * 0.5)) < 0.002);
+  assert.equal(rumor(20000, ps, 'me').mul, 1 - RUMOR_MAX);
+  assert.equal(rumor(11000, ps, 'me').mul, 1);
+  assert.equal(rumor(10000, [{ key: 'me', phase: 'play', price: 10000 }], 'me').mul, 1);   // 혼자면 영향 없음
+});
+
+test('방 배속·정지·결산 중·판매가는 모양을 맞춰 받는다', async () => {
+  const { cleanRoom: cr, rankSpread } = await import('../src/multi.js');
+  assert.equal(cr({ speed: 4 }).speed, 4); assert.equal(cr({ speed: 3 }).speed, 0); assert.equal(cr({}).speed, 0);
+  const p = cleanPlayer('a', { nick: 'x', price: 9800, idle: 'away', st: 3 });
+  assert.equal(p.price, 9800); assert.equal(p.idle, 'away'); assert.equal(p.st, 3);
+  const q = cleanPlayer('a', { nick: 'x', price: 1e9, idle: 'hack', st: 99 });
+  assert.equal(q.price, null); assert.equal(q.idle, null); assert.equal(q.st, 12);
+  assert.equal(rankSpread([{ phase: 'play', g: 10 }, { phase: 'play', g: 3 }, { phase: 'play', g: 50, gone: true }]), 7);
+});
+
+test('한마디: 불황 말은 상황 말이 많아도 늘 들어가고, 새 가게·정지한 사람 말이 상황에 맞게 나온다', () => {
+  const ids = c => tauntChoices(c).map(o => o.id);
+  const busy = ids({ where: 'game', phase: 4, rank: 1, n: 3, attack: true, newRival: true, danger: true, lead: true, cheap: 0.1, target: 'b', targetIdle: true });
+  assert.ok(busy.includes('p_down')); assert.ok(busy.length <= 6);
+  assert.ok(ids({ where: 'game', phase: 2, newRival: true }).includes('s_open'));
+  assert.ok(ids({ where: 'game', phase: 2, target: 'b', targetIdle: true }).includes('t_idle'));
+  assert.ok(!ids({ where: 'game', phase: 2, targetIdle: true }).includes('t_idle'));
+});
+
+test('다시 들어오기: 같은 key로 진행 중인 방에 돌아가면 다른 사람 순위판에서 "나감"이 풀린다', async () => {
+  const code = makeCode();
+  const H = player('host'), A = player('amy');
+  await H.s.create({ code, name: '재접속', max: 3, diff: 'basic', market: 'rand', seed: 1, pub: false }, H.me);
+  await A.s.join(code, A.me);
+  H.s.report({ ready: true }, true); A.s.report({ ready: true }, true);
+  await until(() => startCheck(H.s.view().players, 3).ok);
+  H.s.start(777); await until(() => A.log.starts.length);
+  H.s.report({ phase: 'play', g: 14, m: 2, value: 4000 }, true);
+  A.s.report({ phase: 'play', g: 12, m: 2, value: 3500, say: { n: 1, id: 'r_hi' } }, true);
+  await until(() => H.s.view().rank.find(p => p.key === 'amy')?.g === 12);
+  const saved = { ...A.s.me };
+  await A.s.leave();
+  await until(() => H.s.view().rank.find(p => p.key === 'amy')?.gone === true);
+  const A2 = player('amy');
+  await A2.s.rejoin(code, saved, [{ key: 'host', nick: 'host', phase: 'play', g: 12 }]);
+  await until(() => H.s.view().rank.find(p => p.key === 'amy')?.gone === false);
+  assert.equal(H.s.view().rank.find(p => p.key === 'amy').g, 12);
+  assert.ok(A2.s.started); assert.equal(A2.s.view().rank.length, 2);
+  assert.equal(A2.s.say('p_calm', null, Date.now() + 10000), true); assert.equal(A2.s.me.say.n, 2);   // 저장한 말 번호 다음부터
+  await Promise.all([H.s.leave(), A2.s.leave()]);
+});

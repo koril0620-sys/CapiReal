@@ -38,5 +38,7 @@ export async function mpTransport() {
 }
 
 // 페이지를 열 때마다 다른 참가자 (같은 브라우저의 두 탭도 서로 다른 사람, 탭 복제도 마찬가지)
-const KEY_NOW = (globalThis.crypto && crypto.randomUUID) ? crypto.randomUUID() : Math.random().toString(36).slice(2) + Date.now().toString(36);
+let KEY_NOW = (globalThis.crypto && crypto.randomUUID) ? crypto.randomUUID() : Math.random().toString(36).slice(2) + Date.now().toString(36);
 export const mpKey = () => KEY_NOW;
+// 다시 들어오기: 저장해 둔 key를 다시 쓴다 (다른 사람들 순위판에서 같은 사람으로 이어진다)
+export const useMpKey = k => { if (typeof k === 'string' && k.length >= 8 && k.length <= 64) KEY_NOW = k; };

@@ -233,7 +233,7 @@ export function mySegMod() {
   add(contractSegMod()); add(myLine().seg); for (const e of S.effects) add(e.seg);
   return Object.keys(out).length ? out : null;
 }
-export const myAttractMul = () => effMul('meAttract') * S.me.storeMod * (myPolicy().attract || 1) * (myHours().attract || 1);
+export const myAttractMul = () => effMul('meAttract') * S.me.storeMod * (myPolicy().attract || 1) * (myHours().attract || 1) * (S.mpMul || 1);   // mpMul: 멀티플레이 가격 비교 입소문 (혼자 하기는 1)
 export const myCostMul = () => (myPolicy().costMul || 1) * (myLine().costMul || 1);
 // 할인은 겹치지 않는다: 판촉 할인과 맞대응 할인이 같이 걸리면 큰 쪽 하나만 적용
 export const priceCut = () => S.effects.reduce((m, e) => Math.min(m, e.priceMul ?? 1), 1);

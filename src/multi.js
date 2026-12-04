@@ -16,6 +16,7 @@ export const JOIN_TIMEOUT_MS = 6000;
 export const HOST_GRACE_MS = 5000;     // 방장이 안 보여도 이만큼은 기다린다 (연결 흔들림)
 const TRACK_GAP_MS = 1000;              // presence 갱신은 1초에 한 번까지 (마지막 값은 반드시 보낸다)
 const DIFFS = ['basic', 'hard', 'extreme'];
+export const ROOM_SPEEDS = [0, 1, 2, 4];
 export const TAUNT_GAP_MS = 3000;       // 한마디는 3초에 한 번까지
 export const TAUNT_SHOW_MS = 5000;      // 받은 한마디(말풍선)가 떠 있는 시간
 
@@ -68,6 +69,13 @@ export const TAUNTS = {
   d_first: '먼저 끝냈어요. 천천히 오세요~',
   d_bank: '파산했지만 마음만은 1등…',
   d_gg: '좋은 승부였어요 👏',
+  // 상황 (새 가게·파산 위험·크게 앞섬·가격 비교·정지한 사람)
+  s_open: '새 가게 들어왔네요. 다들 긴장하세요',
+  s_danger: '파산선이 보이네… 다들 살살 해요',
+  s_gap: '차이가 좀 벌어졌네요~ 천천히 오세요',
+  s_cheap: '제가 제일 싸요. 손님은 다 제 거!',
+  s_pricey: '비싸도 살 사람은 다 사요',
+  t_idle: '{who} 사장님, 자는 거 아니죠?',
   // 이모티콘
   e_smug: '😏', e_fire: '🔥', e_cry: '😭', e_clap: '👏', e_money: '💸', e_sweat: '😅',
 };
@@ -78,7 +86,8 @@ export function tauntText(id, who) {
   if (!t.includes('{who}')) return t;
   return who ? t.replace('{who}', who) : null;
 }
-// 지금 상황에 맞는 한마디 (최대 6개). ctx: { where: room|game|gate|done, phase(0 호황~4 불황), rank, n, above, leader, target, q, b, attack, ended }
+// 지금 상황에 맞는 한마디 (최대 6개). ctx: { where: room|game|gate|done, phase(0 호황~4 불황), rank, n, above, leader, target, q, b, attack, ended,
+//   newRival(새 가게 3일 안), danger(지난 결산 파산선 여유 800만 미만), lead(1등이 1,000만 넘게 앞섬), cheap(입소문 가격 차, +면 내가 쌈), targetIdle }
 // 돌려주는 값: [{ id, to }] — to는 받는 사람 key (없으면 모두에게)
 export function tauntChoices(ctx = {}) {
   const t = ctx.target || null;   // 콕 집은 사람이 있으면 모든 말이 그 사람에게 간다
@@ -97,11 +106,17 @@ export function tauntChoices(ctx = {}) {
   }
   if (ctx.where === 'gate') add('g_hurry');
   if (t) { add('t_price', t); add('t_steal', t); }
-  if (ctx.attack) add('p_war');
+  if (ctx.targetIdle && t) add('t_idle', t);
+  // 경기 말 하나는 늘 넣는다 (불황이면 '값 좀 내려볼까?')
   const ph = ctx.phase ?? 2;
-  if (ph >= 3) { add('p_down'); add('p_hold'); if (t) add('p_cheap'); }
-  else if (ph <= 1) { add('p_up'); add('p_line'); }
-  else add('p_calm');
+  add(ph >= 3 ? 'p_down' : ph <= 1 ? 'p_up' : 'p_calm');
+  if (ctx.attack) add('p_war');
+  if (ctx.newRival) add('s_open');
+  if (ctx.danger) add('s_danger');
+  if (ctx.lead) add('s_gap');
+  if ((ctx.cheap || 0) > 0.03) add('s_cheap'); else if ((ctx.cheap || 0) < -0.03) add('s_pricey');
+  if (ph >= 3) { add('p_hold'); if (t) add('p_cheap'); }
+  else if (ph <= 1) add('p_line');
   if (ctx.n > 1 && ctx.rank === 1) { add('k_top'); add('k_catch'); }
   else if (ctx.n > 1 && ctx.rank === ctx.n) { add('k_back'); add('k_late'); if (ctx.leader) add('t_ok', ctx.leader); }
   else if (ctx.above) add('k_chase', ctx.above);
@@ -119,6 +134,7 @@ export function cleanRoom(r) {
     name: str(r.name, 16) || '같은 시장 대결', max: Math.min(MP_MAX, Math.max(MP_MIN, Math.floor(num(r.max, 4)))),
     diff: DIFFS.includes(r.diff) ? r.diff : 'basic', market: r.market === 'num' ? 'num' : 'rand',
     seed: seed > 0 && seed < 1e6 ? seed : 1024, pub: r.pub !== false, phase: r.phase === 'play' ? 'play' : 'wait', startAt: num(r.startAt, 0),
+    speed: ROOM_SPEEDS.includes(r.speed) ? r.speed : 0,   // 0 = 각자 배속, 1·2·4 = 모두 이 배속
   };
 }
 export function cleanPlayer(key, p) {
@@ -132,6 +148,9 @@ export function cleanPlayer(key, p) {
     grade: str(p.grade, 2) || null,
     face: cleanFace(p.face),
     say: cleanSay(p.say),
+    price: (() => { const v = Math.round(num(p.price, 0)); return v >= 1000 && v <= 100000 ? v : null; })(),   // 지금 판매가 (가격 비교 입소문)
+    idle: p.idle === 'pause' || p.idle === 'away' ? p.idle : null,   // 정지 중 · 자리 비움(탭 숨김)
+    st: Math.max(0, Math.min(12, Math.floor(num(p.st)))) || null,   // 이 달 결산 창을 보는 중
   };
   if (out.host) out.room = cleanRoom(p.room);
   return out;
@@ -182,6 +201,25 @@ export function lobbyRooms(states) {
     const r = cleanRoom(p); if (!r || r.phase !== 'wait') return null;
     return { ...r, code: p.code, hostNick: str(p.hostNick, 10) || '사장님', n: Math.max(1, Math.min(r.max, Math.floor(num(p.n, 1)))) };
   }).filter(Boolean).sort((a, b) => a.startAt - b.startAt || (a.code < b.code ? -1 : 1));
+}
+
+/* ---------- 가격 비교 입소문: 같은 방 사장님들끼리 서로 손님에게 영향을 준다 ----------
+   같은 시장의 손님들이 가격 비교 앱으로 사장님들 가게를 비교한다는 설정. 다른 사장님들의 지금 판매가 평균보다
+   싸면 내 가게 매력이 오르고, 비싸면 내려간다 (최대 ±RUMOR_MAX). 끝났거나 나간·파산한 사람은 빼고 본다. */
+export const RUMOR_MAX = 0.06;
+export const RUMOR_K = 0.5;   // 10% 싸면 +5%
+export function rumor(myPrice, players, meKey) {
+  const others = (players || []).filter(p => p.key !== meKey && !p.gone && p.phase === 'play' && !p.ended && p.price);
+  if (!others.length || !(myPrice > 0)) return { mul: 1, n: 0, avg: null, diff: 0 };
+  const avg = others.reduce((a, p) => a + p.price, 0) / others.length;
+  const diff = (avg - myPrice) / avg;   // +면 내가 더 싸다
+  const mul = Math.max(1 - RUMOR_MAX, Math.min(1 + RUMOR_MAX, 1 + diff * RUMOR_K));
+  return { mul: Math.round(mul * 1000) / 1000, n: others.length, avg: Math.round(avg), diff };
+}
+// 순위판 사람들의 진행 날짜 차이 (일). 크면 '진행 중 순위'라고 알린다
+export function rankSpread(rows) {
+  const g = (rows || []).filter(p => p.phase === 'play' && !p.gone && !p.ended).map(p => p.g);
+  return g.length > 1 ? Math.max(...g) - Math.min(...g) : 0;
 }
 
 /* ---------- 방 세션 ----------
@@ -235,6 +273,20 @@ export class RoomSession {
     if (v.players.length >= v.room.max) return fail('방이 가득 찼다.');
     this.me = { ...me, host: false, joinedAt: Date.now(), phase: 'wait' };
     await this._track(true);
+  }
+  // 다시 들어오기: 새로고침·연결 끊김 뒤 같은 key로 진행 중인 방에 돌아간다.
+  // me는 저장해 둔 내 presence(방장이면 room 포함), known은 저장해 둔 순위판(돌아오기 전 나간 사람도 남긴다)
+  async rejoin(code, me, known = []) {
+    await this._open(code);
+    const v = roomView(this.states, this.key);
+    if (v.room && v.room.phase !== 'play') { await this.leave(); throw new Error('그 방은 이미 새 판을 기다리고 있다.'); }
+    for (const p of known) if (p && p.key && p.key !== this.key && !this.known[p.key]) this.known[p.key] = { ...p, me: false, gone: true };
+    this.started = true;
+    this.me = { ...me, phase: 'play' };
+    this.sayN = (me && me.say && me.say.n) || 0;
+    if (this.me.host && this.me.room) this.me.room = { ...cleanRoom(this.me.room), phase: 'play' };
+    await this._track(true);
+    this._sync(this.states);
   }
   // 내 상태 바꾸기 (준비·시작 포인트·게임 진행)
   report(patch, now = false) {
