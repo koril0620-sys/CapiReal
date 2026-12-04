@@ -159,7 +159,7 @@ function updateVisual(gdt, rdt = gdt) {
   for (const q of ready) {
     if (VIS.cust.length > 700) break;   // 안전장치 (보통은 닿지 않는다)
     const fromLeft = Math.random() < 0.5, y0 = 137 + (Math.random() * 9 | 0);
-    VIS.cust.push({ x: fromLeft ? -6 : W + 6, y: y0, y0, dir: fromLeft ? 1 : -1, target: q.target, buy: q.buy, seg: q.seg, state: 'walk', shirt: SEGS[q.seg].color, sp: 42 + Math.random() * 18, ph: Math.random() * 6 });
+    VIS.cust.push({ x: fromLeft ? -6 : W + 6, y: y0, y0, dir: fromLeft ? 1 : -1, target: q.target, buy: q.buy, seg: q.seg, state: 'walk', shirt: SEGS[q.seg].color, hair: HAIRS[Math.random() * HAIRS.length | 0], skin: SKINS[Math.random() * SKINS.length | 0], sp: 42 + Math.random() * 18, ph: Math.random() * 6 });
   }
   const L = streetLayout();
   for (const c of VIS.cust) {
@@ -295,10 +295,7 @@ function promoDeco(st, key) {
 // 3+1 행사 중에는 문 앞에 줄이 선다
 const LINE_SHIRTS = ['#58b07a', '#4a8ad9', '#d07aa0', '#e0e0e0', '#c9a64a'];
 function queueLine(st) {
-  for (let i = 0; i < 5; i++) {
-    const x = Math.round(st.door - 16 - i * 7), y = 141 + (i % 2), bob = Math.floor(VIS.t * 2 + i) % 3 === 0 ? 1 : 0;
-    px(x - 1, y - 11 + bob, 3, 3, '#f0c9a0'); px(x - 2, y - 8 + bob, 5, 5, LINE_SHIRTS[i]); px(x - 1, y - 3, 1, 3, '#2b2f3a'); px(x + 1, y - 3, 1, 3, '#2b2f3a');
-  }
+  for (let i = 0; i < 5; i++) drawPerson({ x: st.door - 18 - i * 11, y: 141 + (i % 2), dir: 1, state: 'idle', ph: 0, shirt: LINE_SHIRTS[i], hair: HAIRS[i % HAIRS.length], skin: SKINS[i % SKINS.length] });
 }
 // 이달의 가게 리본
 function ribbon(st, m) {
@@ -369,15 +366,35 @@ function drawBubble(say) {
   const img = rv.ceo.img ? imgOf(rv.ceo.img) : null; if (img && img.complete && img.naturalWidth) { ctx.imageSmoothingEnabled = false; ctx.drawImage(img, bx + pad, by + pad, av, av); }
   lines.forEach((ln, i) => text(ln, bx + av + pad * 2, by + pad + 5 + i * 9 + (lines.length === 1 ? (av - 9) / 2 : 0), "600 7.5px 'IBM Plex Sans KR', sans-serif", '#17123a', 'left'));
 }
+/* 손님: 어두운 윤곽선이 있는 16px 사람. 머리카락·피부·눈·셔츠(=손님 유형 색)·팔·바지·신발, 4프레임 걷기 */
+const HAIRS = ['#2b2018', '#3d2b1f', '#5a3b22', '#1c1c24', '#8a5a2b', '#b9b2a6'];
+const SKINS = ['#f0c9a0', '#e2b48a', '#c99470'];
+const OUT = '#141822';
+const shade = (hex, k) => { const [r, g, b] = hexRGB(hex); return `rgb(${Math.round(r * k)},${Math.round(g * k)},${Math.round(b * k)})`; };
 function drawPerson(c) {
   if (c.state === 'inside') return;
-  const x = Math.round(c.x), y = Math.round(c.y), step = Math.floor(c.ph) % 2;
-  px(x - 1, y - 11, 3, 3, '#f0c9a0');
-  px(x - 2, y - 8, 5, 5, c.shirt);
-  px(x - 1 + (step ? -1 : 0), y - 3, 1, 3, '#2b2f3a');
-  px(x + 1 + (step ? 1 : 0), y - 3, 1, 3, '#2b2f3a');
+  const x = Math.round(c.x), y = Math.round(c.y);
+  const moving = c.state !== 'idle', fr = moving ? Math.floor(c.ph * 0.8) % 4 : 0;   // 0 모음 · 1 벌림 · 2 모음 · 3 반대로 벌림
+  const bob = moving && (fr === 1 || fr === 3) ? 1 : 0, side = c.state === 'walk' || c.state === 'leave' || c.state === 'idle';
+  const face = side ? (c.dir > 0 ? 1 : -1) : 0, hair = c.hair || HAIRS[0], skin = c.skin || SKINS[0];
+  const top = y - 16 + bob;
+  px(x - 4, y, 9, 1, 'rgba(0,0,0,.28)');   // 그림자
+  // 다리 (윤곽 → 바지 → 신발)
+  const open = fr === 1 || fr === 3, back = fr === 1 ? 0 : 1;   // 벌린 프레임마다 뒤쪽 다리를 바꿔 걷는 느낌을 낸다
+  [open ? x - 3 : x - 2, open ? x + 2 : x + 1].forEach((lx, i) => { px(lx - 1, y - 5, 4, 5, OUT); px(lx, y - 5, 2, 4, open && i === back ? '#283149' : '#3a4768'); px(lx, y - 1, 2, 1, '#111'); });
+  // 몸통 + 팔
+  px(x - 4, top + 6, 8, 7, OUT);
+  px(x - 3, top + 7, 6, 5, c.shirt); px(x - 3, top + 11, 6, 1, shade(c.shirt, 0.75));
+  const sw = moving ? (fr === 1 ? 1 : fr === 3 ? -1 : 0) : 0;
+  px(x - 5, top + 7 + sw, 2, 4, OUT); px(x - 5, top + 7 + sw, 1, 3, shade(c.shirt, 0.8)); px(x - 5, top + 10 + sw, 1, 1, skin);
+  px(x + 3, top + 7 - sw, 2, 4, OUT); px(x + 4, top + 7 - sw, 1, 3, shade(c.shirt, 0.8)); px(x + 4, top + 10 - sw, 1, 1, skin);
+  // 머리 (윤곽 → 얼굴 → 머리카락 → 눈)
+  px(x - 3, top, 7, 7, OUT);
+  px(x - 2, top + 1, 5, 5, skin);
+  if (face === 0) { px(x - 2, top + 1, 5, 2, hair); px(x - 1, top + 4, 1, 1, OUT); px(x + 1, top + 4, 1, 1, OUT); }
+  else { px(x - 2, top + 1, 5, 2, hair); px(face > 0 ? x - 2 : x + 2, top + 3, 1, 2, hair); px(face > 0 ? x + 1 : x - 1, top + 4, 1, 1, OUT); }
   // 산 손님은 그 가게 색 봉투를 들고 나온다
-  if (c.buy && (c.state === 'exit' || c.state === 'leave')) { const bx = c.dir > 0 ? x + 3 : x - 5; px(bx, y - 6, 3, 4, storeColor(c.target)); px(bx + 1, y - 7, 1, 1, '#2b2f3a'); }
+  if (c.buy && (c.state === 'exit' || c.state === 'leave')) { const bx = face >= 0 ? x + 5 : x - 8; px(bx - 1, top + 9, 5, 6, OUT); px(bx, top + 10, 3, 4, storeColor(c.target)); px(bx + 1, top + 8, 1, 2, OUT); }
 }
 
 /* 하루 = 낮(앞 절반) + 밤(뒤 절반). 밝기는 사인 곡선으로 새벽·노을을 지나간다. */
