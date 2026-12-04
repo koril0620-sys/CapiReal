@@ -261,15 +261,29 @@ export function contractSegMod() {
 export const unitCost = Q => 7500 + BAL.costPerQ * (Q - 5);
 export const attract = (p, Q, B, e) => Math.pow(Q, 0.8) * (1 + B / 100) * Math.pow(REF / p, e);
 
+/* 결정 이벤트 선택지
+   odds: 결과가 운에 달린 선택지의 확률표 [[확률, 결과 요약, 1 좋음 / -1 나쁨 / 0 보통], ...] — 이벤트 창에 그대로 보인다.
+         확률을 바꾸려면 여기 숫자만 고치면 된다 (roll()이 같은 표로 결과를 뽑는다).
+   sure: 결과가 정해진 선택지의 결과 요약. gamble: 고위험·고수익 도박 선택지 (창에 '도박' 표시).
+   결과는 rand2()(시드로 정해짐)로 뽑는다. 멀티플레이에서는 방장이 계산하므로 모두 같은 결과를 본다. */
+export function roll(o) {
+  const r = rand2(); let c = 0;
+  for (let i = 0; i < o.odds.length; i++) { c += o.odds[i][0]; if (r < c) return i; }
+  return o.odds.length - 1;
+}
 export const PEVENTS = {
   supplier: {
     title: '원자재 공급사가 단가 인상을 통보했다',
     body: '주 원료 공급사가 다음 영업일부터 단가를 8% 올리겠다고 알려 왔다. 다른 공급사는 값이 싸지만 품질이 조금 떨어진다.',
     def: 0,
     options: [
-      { label: '인상을 받아들인다', note: '15일간 원가 +8%', cost: 0, apply() { if (!S.me.locked) { S.me.supplier = 1.08; S.me.supplierUntil = S.g + 15; } } },
-      { label: '공급사를 바꾼다', note: '100만 지출 · 원가 −2% (영구) · 품질 −0.5', cost: 1000000, apply() { S.me.Q = Math.max(1, S.me.Q - 0.5); S.me.costMod *= 0.98; return '싼 공급사로 옮겼다. 개당 원가 −2%, 품질 −0.5.'; } },
-      { label: '1년 장기 계약을 맺는다', note: '600만 지출 · 이번 인상과 이후 변동 면제', cost: 6000000, apply() { S.me.locked = true; S.me.supplier = 1; S.me.supplierUntil = -1; } },
+      { label: '인상을 받아들인다', note: '15일간 원가 +8%', cost: 0, sure: '15일간 원가 +8%', apply() { if (!S.me.locked) { S.me.supplier = 1.08; S.me.supplierUntil = S.g + 15; } } },
+      { label: '공급사를 바꾼다', note: '100만 지출 · 원가 −2% (영구) · 품질 −0.5', cost: 1000000, sure: '원가 −2% (영구) · 품질 −0.5', apply() { S.me.Q = Math.max(1, S.me.Q - 0.5); S.me.costMod *= 0.98; return '싼 공급사로 옮겼다. 개당 원가 −2%, 품질 −0.5.'; } },
+      { label: '1년 장기 계약을 맺는다', note: '600만 지출 · 이번 인상과 이후 변동 면제', cost: 6000000, sure: '이번 인상과 이후 변동 면제', apply() { S.me.locked = true; S.me.supplier = 1; S.me.supplierUntil = -1; } },
+      { label: '원자재 선물에 크게 건다', note: '500만 · 값이 더 오르면 차익, 아니면 손실', cost: 5000000, gamble: true,
+        odds: [[0.35, '차익 +1,500만 · 이번 인상 상쇄', 1], [0.65, '건 돈 날림 · 15일간 원가 +8%', -1]],
+        apply() { if (roll(this) === 0) { S.me.cash += 15000000; return '원자재값이 더 뛰었다! 선물 차익 1,500만으로 인상분을 메웠다.'; }
+          if (!S.me.locked) { S.me.supplier = 1.08; S.me.supplierUntil = S.g + 15; } return '값이 오히려 내렸다. 선물 손실 −500만, 인상도 그대로다 (15일간 원가 +8%).'; } },
     ],
   },
   festival: {
@@ -277,8 +291,12 @@ export const PEVENTS = {
     body: '이번 주 상점가 축제의 공식 협찬사가 되면 거리 곳곳에 이름이 걸린다. 효과는 바로 나타난다.',
     def: 1,
     options: [
-      { label: '협찬한다', note: '300만 지출 · 브랜드 +6 즉시', cost: 3000000, apply() { S.me.B += 6; } },
-      { label: '거절한다', note: '변화 없음', cost: 0, apply() {} },
+      { label: '협찬한다', note: '300만 지출 · 브랜드 +6 즉시', cost: 3000000, sure: '브랜드 +6', apply() { S.me.B += 6; } },
+      { label: '거절한다', note: '변화 없음', cost: 0, sure: '변화 없음', apply() {} },
+      { label: '메인 스폰서로 크게 건다', note: '900만 · 축제가 뜨면 대박', cost: 9000000, gamble: true,
+        odds: [[0.35, '브랜드 +20 · 10일간 내 가게 매력 +20%', 1], [0.65, '축제가 조용히 끝남 · 브랜드 +3', -1]],
+        apply() { if (roll(this) === 0) { S.me.B += 20; addEffect({ key: 'festivalBig', label: '축제 메인 스폰서 · 내 가게 매력 +20%', meAttract: 1.2, days: 10 }); return '축제가 크게 흥했다! 브랜드 +20, 10일간 내 가게 매력 +20%.'; }
+          S.me.B += 3; return '축제가 조용히 끝났다. 스폰서비 −900만에 브랜드 +3뿐이다.'; } },
     ],
   },
   /* 아래부터 추가 이벤트: 결과에 확률이 섞여 있다 (시드로 정해짐) */
@@ -287,9 +305,11 @@ export const PEVENTS = {
     body: '포장 라인 기계가 멈췄다. 당장 손님 응대에는 문제가 없지만, 그냥 두면 불량품이 섞여 나갈 수 있다.',
     def: 1, random: true,
     options: [
-      { label: '즉시 수리한다', note: '150만 · 확실', cost: 1500000, apply() { return '라인을 바로 고쳤다.'; } },
-      { label: '부분 수리 + 인력 재배치', note: '80만 · 대체로 잘 풀린다', cost: 800000, apply() { if (rand2() < 0.7) { S.me.Q = Math.min(10, S.me.Q + 0.3); return '재배치가 잘 맞아 품질이 조금 올랐다 (품질 +0.3).'; } S.me.Q = Math.max(1, S.me.Q - 0.3); return '임시 조치가 어긋나 품질이 조금 떨어졌다 (품질 −0.3).'; } },
-      { label: '그냥 둔다', note: '0원 · 운에 맡긴다', cost: 0, apply() { if (rand2() < 0.3) return '다행히 별일 없이 넘어갔다.'; S.me.B = Math.max(0, S.me.B - 5); worsenCredit(); return '불량품 민원이 퍼졌다. 브랜드 −5, 신용등급 하락.'; } },
+      { label: '즉시 수리한다', note: '150만 · 확실', cost: 1500000, sure: '문제 없이 해결', apply() { return '라인을 바로 고쳤다.'; } },
+      { label: '부분 수리 + 인력 재배치', note: '80만', cost: 800000, odds: [[0.7, '품질 +0.3', 1], [0.3, '품질 −0.3', -1]],
+        apply() { if (roll(this) === 0) { S.me.Q = Math.min(10, S.me.Q + 0.3); return '재배치가 잘 맞아 품질이 조금 올랐다 (품질 +0.3).'; } S.me.Q = Math.max(1, S.me.Q - 0.3); return '임시 조치가 어긋나 품질이 조금 떨어졌다 (품질 −0.3).'; } },
+      { label: '그냥 둔다', note: '0원 · 운에 맡긴다', cost: 0, odds: [[0.3, '별일 없음', 0], [0.7, '브랜드 −5 · 신용등급 하락', -1]],
+        apply() { if (roll(this) === 0) return '다행히 별일 없이 넘어갔다.'; S.me.B = Math.max(0, S.me.B - 5); worsenCredit(); return '불량품 민원이 퍼졌다. 브랜드 −5, 신용등급 하락.'; } },
     ],
   },
   staff: {
@@ -297,9 +317,11 @@ export const PEVENTS = {
     body: '매장 운영을 맡은 팀장이 경쟁사에서 제안을 받았다며 연봉 인상을 요구했다.',
     def: 1, random: true,
     options: [
-      { label: '요구를 받아들인다', note: '250만 · 품질 +0.5', cost: 2500000, apply() { S.me.Q = Math.min(10, S.me.Q + 0.5); S.me.B += 2; return '팀장이 남았다. 의욕이 올라 품질 +0.5, 브랜드 +2.'; } },
-      { label: '협상한다', note: '100만 · 대체로 잘 풀린다', cost: 1000000, apply() { if (rand2() < 0.7) { S.me.Q = Math.min(10, S.me.Q + 0.2); return '절충안에 합의했다 (품질 +0.2).'; } S.me.Q = Math.max(1, S.me.Q - 0.4); return '협상이 틀어져 분위기가 나빠졌다 (품질 −0.4).'; } },
-      { label: '거절한다', note: '0원 · 떠날 수도 있다', cost: 0, apply() { if (rand2() < 0.3) return '팀장은 결국 남기로 했다.'; S.me.Q = Math.max(1, S.me.Q - 0.6); S.me.B = Math.max(0, S.me.B - 3); const lr = leadRival(); if (lr) lr.Q = Math.min(10, lr.Q + 0.3); return `팀장이 ${lr ? lr.name + josa(lr.name, '으로', '로', true) : '경쟁사로'} 옮겼다. 품질 −0.6, 브랜드 −3, 경쟁사 품질 +0.3.`; } },
+      { label: '요구를 받아들인다', note: '250만', cost: 2500000, sure: '품질 +0.5 · 브랜드 +2', apply() { S.me.Q = Math.min(10, S.me.Q + 0.5); S.me.B += 2; return '팀장이 남았다. 의욕이 올라 품질 +0.5, 브랜드 +2.'; } },
+      { label: '협상한다', note: '100만', cost: 1000000, odds: [[0.7, '품질 +0.2', 1], [0.3, '품질 −0.4', -1]],
+        apply() { if (roll(this) === 0) { S.me.Q = Math.min(10, S.me.Q + 0.2); return '절충안에 합의했다 (품질 +0.2).'; } S.me.Q = Math.max(1, S.me.Q - 0.4); return '협상이 틀어져 분위기가 나빠졌다 (품질 −0.4).'; } },
+      { label: '거절한다', note: '0원 · 떠날 수도 있다', cost: 0, odds: [[0.3, '팀장이 남음', 0], [0.7, '품질 −0.6 · 브랜드 −3 · 경쟁사 품질 +0.3', -1]],
+        apply() { if (roll(this) === 0) return '팀장은 결국 남기로 했다.'; S.me.Q = Math.max(1, S.me.Q - 0.6); S.me.B = Math.max(0, S.me.B - 3); const lr = leadRival(); if (lr) lr.Q = Math.min(10, lr.Q + 0.3); return `팀장이 ${lr ? lr.name + josa(lr.name, '으로', '로', true) : '경쟁사로'} 옮겼다. 품질 −0.6, 브랜드 −3, 경쟁사 품질 +0.3.`; } },
     ],
   },
   influencer: {
@@ -307,9 +329,11 @@ export const PEVENTS = {
     body: '구독자 수가 많은 생활 인플루언서가 우리 가게를 소개하는 콘텐츠를 만들자고 한다. 반응은 장담할 수 없다.',
     def: 0, random: true,
     options: [
-      { label: '거절한다', note: '변화 없음', cost: 0, apply() {} },
-      { label: '작게 진행한다', note: '300만 · 대체로 효과', cost: 3000000, apply() { if (rand2() < 0.7) { S.me.B += 8; return '반응이 괜찮았다. 브랜드 +8.'; } S.me.B += 2; return '조회수가 기대보다 낮았다. 브랜드 +2.'; } },
-      { label: '전면 투자한다', note: '600만 · 대박 아니면 본전', cost: 6000000, apply() { if (rand2() < 0.4) { S.me.B += 18; return '영상이 크게 터졌다! 브랜드 +18.'; } S.me.B += 3; return '큰돈을 썼지만 반응이 미지근했다. 브랜드 +3.'; } },
+      { label: '거절한다', note: '변화 없음', cost: 0, sure: '변화 없음', apply() {} },
+      { label: '작게 진행한다', note: '300만', cost: 3000000, odds: [[0.7, '브랜드 +8', 1], [0.3, '브랜드 +2', 0]],
+        apply() { if (roll(this) === 0) { S.me.B += 8; return '반응이 괜찮았다. 브랜드 +8.'; } S.me.B += 2; return '조회수가 기대보다 낮았다. 브랜드 +2.'; } },
+      { label: '전면 투자한다', note: '600만 · 대박 아니면 본전', cost: 6000000, gamble: true, odds: [[0.4, '브랜드 +18', 1], [0.6, '브랜드 +3', -1]],
+        apply() { if (roll(this) === 0) { S.me.B += 18; return '영상이 크게 터졌다! 브랜드 +18.'; } S.me.B += 3; return '큰돈을 썼지만 반응이 미지근했다. 브랜드 +3.'; } },
     ],
   },
   subsidy: {
@@ -317,9 +341,11 @@ export const PEVENTS = {
     body: '구청이 상점가 소상공인 지원금 신청을 받는다. 서류를 꾸미면 더 많이 받을 수 있다는 소문도 돈다.',
     def: 0, random: true,
     options: [
-      { label: '신청하지 않는다', note: '변화 없음', cost: 0, apply() {} },
-      { label: '정직하게 신청한다', note: '컨설팅 100만 · 선정되면 400만 (반반)', cost: 1000000, apply() { if (rand2() < 0.55) { S.me.cash += 4000000; return '지원금 400만이 들어왔다.'; } return '이번에는 선정되지 않았다. 컨설팅비만 나갔다.'; } },
-      { label: '서류를 부풀려 신청한다', note: '0원 · 들키면 큰일', cost: 0, apply() { const r = rand2(); if (r < 0.2) { S.me.cash += 10000000; return '지원금 1,000만을 받았다. 마음이 편하지는 않다.'; } if (r < 0.6) return '심사에서 탈락했다.'; S.me.cash -= 6000000; S.me.B = Math.max(0, S.me.B - 4); worsenCredit(); return '허위 서류가 적발됐다. 환수·과태료 600만, 브랜드 −4, 신용등급 하락.'; } },
+      { label: '신청하지 않는다', note: '변화 없음', cost: 0, sure: '변화 없음', apply() {} },
+      { label: '정직하게 신청한다', note: '컨설팅 100만', cost: 1000000, odds: [[0.55, '지원금 +400만', 1], [0.45, '탈락 (컨설팅비만 나감)', -1]],
+        apply() { if (roll(this) === 0) { S.me.cash += 4000000; return '지원금 400만이 들어왔다.'; } return '이번에는 선정되지 않았다. 컨설팅비만 나갔다.'; } },
+      { label: '서류를 부풀려 신청한다', note: '0원 · 들키면 큰일', cost: 0, gamble: true, odds: [[0.2, '지원금 +1,000만', 1], [0.4, '탈락', 0], [0.4, '적발: 600만 · 브랜드 −4 · 신용 하락', -1]],
+        apply() { const k = roll(this); if (k === 0) { S.me.cash += 10000000; return '지원금 1,000만을 받았다. 마음이 편하지는 않다.'; } if (k === 1) return '심사에서 탈락했다.'; S.me.cash -= 6000000; S.me.B = Math.max(0, S.me.B - 4); worsenCredit(); return '허위 서류가 적발됐다. 환수·과태료 600만, 브랜드 −4, 신용등급 하락.'; } },
     ],
   },
   patent: {
@@ -327,9 +353,15 @@ export const PEVENTS = {
     body: '한 업체가 우리 포장 디자인이 자기 것을 베꼈다며 경고장을 보냈다. 근거가 약해 보이지만 확실하지 않다.',
     def: 1, random: true,
     options: [
-      { label: '합의금을 낸다', note: '300만 · 확실히 끝난다', cost: 3000000, apply() { return '합의로 조용히 끝냈다.'; } },
-      { label: '법적으로 대응한다', note: '120만 · 이기면 신뢰 상승', cost: 1200000, apply() { if (rand2() < 0.6) { S.me.B += 4; return '소송에서 이겼다. 브랜드 +4.'; } S.me.cash -= 5000000; return '소송에서 졌다. 배상금 500만.'; } },
-      { label: '무시한다', note: '0원 · 위험', cost: 0, apply() { if (rand2() < 0.3) return '상대가 더 문제 삼지 않았다.'; S.me.cash -= 7000000; S.me.B = Math.max(0, S.me.B - 5); return '소송이 들어왔다. 배상 700만, 브랜드 −5.'; } },
+      { label: '합의금을 낸다', note: '300만 · 확실히 끝난다', cost: 3000000, sure: '조용히 끝남', apply() { return '합의로 조용히 끝냈다.'; } },
+      { label: '법적으로 대응한다', note: '120만', cost: 1200000, odds: [[0.6, '승소 · 브랜드 +4', 1], [0.4, '패소 · 배상 500만', -1]],
+        apply() { if (roll(this) === 0) { S.me.B += 4; return '소송에서 이겼다. 브랜드 +4.'; } S.me.cash -= 5000000; return '소송에서 졌다. 배상금 500만.'; } },
+      { label: '무시한다', note: '0원 · 위험', cost: 0, odds: [[0.3, '흐지부지 끝남', 0], [0.7, '배상 700만 · 브랜드 −5', -1]],
+        apply() { if (roll(this) === 0) return '상대가 더 문제 삼지 않았다.'; S.me.cash -= 7000000; S.me.B = Math.max(0, S.me.B - 5); return '소송이 들어왔다. 배상 700만, 브랜드 −5.'; } },
+      { label: '역으로 맞소송을 건다', note: '300만 · 이기면 손해배상을 받는다', cost: 3000000, gamble: true,
+        odds: [[0.35, '배상금 +1,500만 · 브랜드 +4', 1], [0.65, '패소 · 배상 800만 · 브랜드 −3', -1]],
+        apply() { if (roll(this) === 0) { S.me.cash += 15000000; S.me.B += 4; return '맞소송에서 이겼다! 배상금 1,500만, 브랜드 +4.'; }
+          S.me.cash -= 8000000; S.me.B = Math.max(0, S.me.B - 3); return '맞소송에서 졌다. 배상 800만, 브랜드 −3.'; } },
     ],
   },
   channel: {
@@ -337,8 +369,13 @@ export const PEVENTS = {
     body: '지역 배달 앱이 우리 가게를 첫 화면에 걸어주겠다고 한다. 입점비가 들지만 손님이 늘 수 있다.',
     def: 0, random: true,
     options: [
-      { label: '거절한다', note: '변화 없음', cost: 0, apply() {} },
-      { label: '입점한다', note: '150만 · 대체로 손님 증가', cost: 1500000, apply() { if (rand2() < 0.7) { addEffect({ key: 'channel', label: '배달 앱 입점 · 내 가게 매력 +10%', meAttract: 1.10, days: 15 }); return '주문이 늘기 시작했다. 15일간 내 가게 매력 +10%.'; } S.me.B += 2; return '입점은 했지만 노출이 적었다. 브랜드 +2.'; } },
+      { label: '거절한다', note: '변화 없음', cost: 0, sure: '변화 없음', apply() {} },
+      { label: '입점한다', note: '150만', cost: 1500000, odds: [[0.7, '15일간 내 가게 매력 +10%', 1], [0.3, '브랜드 +2', 0]],
+        apply() { if (roll(this) === 0) { addEffect({ key: 'channel', label: '배달 앱 입점 · 내 가게 매력 +10%', meAttract: 1.10, days: 15 }); return '주문이 늘기 시작했다. 15일간 내 가게 매력 +10%.'; } S.me.B += 2; return '입점은 했지만 노출이 적었다. 브랜드 +2.'; } },
+      { label: '독점 계약을 맺는다', note: '600만 · 앱이 뜨면 손님을 쓸어 담는다', cost: 6000000, gamble: true,
+        odds: [[0.35, '30일간 내 가게 매력 +25%', 1], [0.65, '앱이 시들해짐 · 브랜드 −2', -1]],
+        apply() { if (roll(this) === 0) { addEffect({ key: 'channel', label: '배달 앱 독점 · 내 가게 매력 +25%', meAttract: 1.25, days: 30 }); return '앱이 동네 1위가 됐다! 30일간 내 가게 매력 +25%.'; }
+          S.me.B = Math.max(0, S.me.B - 2); return '앱이 금세 시들해졌다. 독점 계약금만 날렸다. 브랜드 −2.'; } },
     ],
   },
   automation: {
@@ -346,8 +383,13 @@ export const PEVENTS = {
     body: '설비 업체가 포장 자동화 기계를 할인가에 주겠다고 한다. 들여놓으면 개당 원가가 줄어든다.',
     def: 0, random: true,
     options: [
-      { label: '지나친다', note: '변화 없음', cost: 0, apply() {} },
-      { label: '설비를 들인다', note: '500만 · 원가 영구 절감', cost: 5000000, apply() { if (rand2() < 0.7) { S.me.costMod *= 0.94; return '설비가 잘 돌아간다. 개당 원가 −6% (영구).'; } S.me.costMod *= 0.98; return '설치가 늦어져 효과가 작다. 개당 원가 −2% (영구).'; } },
+      { label: '지나친다', note: '변화 없음', cost: 0, sure: '변화 없음', apply() {} },
+      { label: '설비를 들인다', note: '500만', cost: 5000000, odds: [[0.7, '개당 원가 −6% (영구)', 1], [0.3, '개당 원가 −2% (영구)', 0]],
+        apply() { if (roll(this) === 0) { S.me.costMod *= 0.94; return '설비가 잘 돌아간다. 개당 원가 −6% (영구).'; } S.me.costMod *= 0.98; return '설치가 늦어져 효과가 작다. 개당 원가 −2% (영구).'; } },
+      { label: '시제품 로봇 라인에 건다', note: '1,200만 · 검증 안 된 최신 설비', cost: 12000000, gamble: true,
+        odds: [[0.35, '개당 원가 −15% (영구)', 1], [0.65, '잦은 고장 · 원가 −2% · 수리비 300만', -1]],
+        apply() { if (roll(this) === 0) { S.me.costMod *= 0.85; return '로봇 라인이 완벽하게 돌아간다! 개당 원가 −15% (영구).'; }
+          S.me.costMod *= 0.98; S.me.cash -= 3000000; return '로봇이 자꾸 멈춘다. 수리비 300만, 원가는 −2%에 그쳤다.'; } },
     ],
   },
   recall: {
@@ -355,9 +397,11 @@ export const PEVENTS = {
     body: '일부 제품에서 불량이 나왔다는 민원이 접수됐다. 아직 크게 퍼지지는 않았다.',
     def: 1, random: true,
     options: [
-      { label: '자발적으로 리콜한다', note: '350만 · 신뢰 회복', cost: 3500000, apply() { S.me.B += 3; S.me.Q = Math.min(10, S.me.Q + 0.2); return '빠른 리콜로 오히려 칭찬을 받았다. 브랜드 +3, 품질 +0.2.'; } },
-      { label: '조용히 처리한다', note: '120만 · 소문나면 손해', cost: 1200000, apply() { if (rand2() < 0.6) return '조용히 마무리됐다.'; S.me.B = Math.max(0, S.me.B - 8); S.me.cash -= 1500000; return '숨긴 사실이 알려졌다. 브랜드 −8, 보상금 150만.'; } },
-      { label: '무시한다', note: '0원 · 매우 위험', cost: 0, apply() { if (rand2() < 0.2) return '다행히 더 커지지 않았다.'; S.me.B = Math.max(0, S.me.B - 12); S.me.cash -= 3000000; return '불량 소식이 뉴스에 났다. 브랜드 −12, 배상 300만.'; } },
+      { label: '자발적으로 리콜한다', note: '350만 · 신뢰 회복', cost: 3500000, sure: '브랜드 +3 · 품질 +0.2', apply() { S.me.B += 3; S.me.Q = Math.min(10, S.me.Q + 0.2); return '빠른 리콜로 오히려 칭찬을 받았다. 브랜드 +3, 품질 +0.2.'; } },
+      { label: '조용히 처리한다', note: '120만', cost: 1200000, odds: [[0.6, '조용히 마무리', 0], [0.4, '브랜드 −8 · 보상 150만', -1]],
+        apply() { if (roll(this) === 0) return '조용히 마무리됐다.'; S.me.B = Math.max(0, S.me.B - 8); S.me.cash -= 1500000; return '숨긴 사실이 알려졌다. 브랜드 −8, 보상금 150만.'; } },
+      { label: '무시한다', note: '0원 · 매우 위험', cost: 0, odds: [[0.2, '더 커지지 않음', 0], [0.8, '브랜드 −12 · 배상 300만', -1]],
+        apply() { if (roll(this) === 0) return '다행히 더 커지지 않았다.'; S.me.B = Math.max(0, S.me.B - 12); S.me.cash -= 3000000; return '불량 소식이 뉴스에 났다. 브랜드 −12, 배상 300만.'; } },
     ],
   },
   rent: {
@@ -365,9 +409,10 @@ export const PEVENTS = {
     body: '재계약을 앞두고 건물주가 보증금을 올려 달라고 한다. 협상해 볼 수도 있고, 매장 일부를 돌려주고 버틸 수도 있다.',
     def: 0, random: true,
     options: [
-      { label: '그대로 재계약한다', note: '400만 · 확실', cost: 4000000, apply() { return '재계약을 마쳤다.'; } },
-      { label: '협상한다', note: '0원 · 반반 · 틀어지면 900만', cost: 0, apply() { if (rand2() < 0.5) return '건물주가 한발 물러섰다. 추가 비용 없음.'; S.me.cash -= 9000000; return '협상이 틀어져 훨씬 비싸게 재계약했다. 900만 지출.'; } },
-      { label: '매장 일부를 반납한다', note: '0원 · 가게 매력 −6% (영구)', cost: 0, apply() { S.me.storeMod = Math.max(0.85, S.me.storeMod * 0.94); return '매장을 줄였다. 가게 매력 −6%.'; } },
+      { label: '그대로 재계약한다', note: '400만 · 확실', cost: 4000000, sure: '재계약 완료', apply() { return '재계약을 마쳤다.'; } },
+      { label: '협상한다', note: '0원', cost: 0, odds: [[0.5, '추가 비용 없음', 1], [0.5, '더 비싸게 재계약 · 900만', -1]],
+        apply() { if (roll(this) === 0) return '건물주가 한발 물러섰다. 추가 비용 없음.'; S.me.cash -= 9000000; return '협상이 틀어져 훨씬 비싸게 재계약했다. 900만 지출.'; } },
+      { label: '매장 일부를 반납한다', note: '0원', cost: 0, sure: '가게 매력 −6% (영구)', apply() { S.me.storeMod = Math.max(0.85, S.me.storeMod * 0.94); return '매장을 줄였다. 가게 매력 −6%.'; } },
     ],
   },
   popup: {
@@ -375,8 +420,13 @@ export const PEVENTS = {
     body: '이번 주 근처 공연장에 큰 행사가 잡혔다. 임시 매대를 내면 지나가는 손님을 잡을 수 있지만 날씨가 변수다.',
     def: 0, random: true,
     options: [
-      { label: '평소대로 영업한다', note: '변화 없음', cost: 0, apply() {} },
-      { label: '임시 매대를 낸다', note: '150만 · 대체로 손님 증가', cost: 1500000, apply() { if (rand2() < 0.7) { addEffect({ key: 'popup', label: '행사장 임시 매대 · 내 가게 매력 +20%', meAttract: 1.2, days: 5 }); return '행사 손님이 몰렸다. 5일간 내 가게 매력 +20%.'; } S.me.B += 1; return '비가 와서 행사가 작아졌다. 브랜드 +1.'; } },
+      { label: '평소대로 영업한다', note: '변화 없음', cost: 0, sure: '변화 없음', apply() {} },
+      { label: '임시 매대를 낸다', note: '150만', cost: 1500000, odds: [[0.7, '5일간 내 가게 매력 +20%', 1], [0.3, '비 · 브랜드 +1', 0]],
+        apply() { if (roll(this) === 0) { addEffect({ key: 'popup', label: '행사장 임시 매대 · 내 가게 매력 +20%', meAttract: 1.2, days: 5 }); return '행사 손님이 몰렸다. 5일간 내 가게 매력 +20%.'; } S.me.B += 1; return '비가 와서 행사가 작아졌다. 브랜드 +1.'; } },
+      { label: '대형 부스로 승부한다', note: '500만 · 날씨가 맞으면 대박', cost: 5000000, gamble: true,
+        odds: [[0.4, '7일간 내 가게 매력 +45% · 브랜드 +4', 1], [0.6, '비 · 브랜드 +1', -1]],
+        apply() { if (roll(this) === 0) { S.me.B += 4; addEffect({ key: 'popup', label: '행사장 대형 부스 · 내 가게 매력 +45%', meAttract: 1.45, days: 7 }); return '날씨가 받쳐 줬다! 7일간 내 가게 매력 +45%, 브랜드 +4.'; }
+          S.me.B += 1; return '비가 쏟아져 대형 부스가 텅 비었다. 부스비 −500만에 브랜드 +1뿐이다.'; } },
     ],
   },
   poach: {
@@ -384,9 +434,15 @@ export const PEVENTS = {
     body: '옆 가게에서 오래 일한 직원이 우리 가게로 옮기고 싶다고 연락해 왔다. 데려오면 경쟁사에는 타격이지만 비용이 든다.',
     def: 0, random: true,
     options: [
-      { label: '거절한다', note: '변화 없음', cost: 0, apply() {} },
-      { label: '정식으로 채용한다', note: '300만 · 품질 +0.4', cost: 3000000, apply() { S.me.Q = Math.min(10, S.me.Q + 0.4); const lr = leadRival(); if (lr) lr.Q = Math.max(1, lr.Q - 0.3); return `숙련 직원이 합류했다. 품질 +0.4${lr ? `, ${lr.name} 품질 −0.3` : ''}.`; } },
-      { label: '성과급 조건으로 채용한다', note: '100만 · 반반', cost: 1000000, apply() { if (rand2() < 0.6) { S.me.Q = Math.min(10, S.me.Q + 0.2); return '조건에 합의했다. 품질 +0.2.'; } return '조건이 맞지 않아 결국 오지 않았다.'; } },
+      { label: '거절한다', note: '변화 없음', cost: 0, sure: '변화 없음', apply() {} },
+      { label: '정식으로 채용한다', note: '300만', cost: 3000000, sure: '품질 +0.4 · 선두 경쟁사 품질 −0.3', apply() { S.me.Q = Math.min(10, S.me.Q + 0.4); const lr = leadRival(); if (lr) lr.Q = Math.max(1, lr.Q - 0.3); return `숙련 직원이 합류했다. 품질 +0.4${lr ? `, ${lr.name} 품질 −0.3` : ''}.`; } },
+      { label: '성과급 조건으로 채용한다', note: '100만', cost: 1000000, odds: [[0.6, '품질 +0.2', 1], [0.4, '오지 않음', 0]],
+        apply() { if (roll(this) === 0) { S.me.Q = Math.min(10, S.me.Q + 0.2); return '조건에 합의했다. 품질 +0.2.'; } return '조건이 맞지 않아 결국 오지 않았다.'; } },
+      { label: '그 팀을 통째로 빼 온다', note: '900만 · 계약 분쟁 위험', cost: 9000000, gamble: true,
+        odds: [[0.4, '품질 +1.0 · 선두 경쟁사 품질 −0.6', 1], [0.6, '분쟁 · 배상 500만 · 품질 +0.2', -1]],
+        apply() { const lr = leadRival();
+          if (roll(this) === 0) { S.me.Q = Math.min(10, S.me.Q + 1); if (lr) lr.Q = Math.max(1, lr.Q - 0.6); return `팀 전체가 넘어왔다! 품질 +1.0${lr ? `, ${lr.name} 품질 −0.6` : ''}.`; }
+          S.me.Q = Math.min(10, S.me.Q + 0.2); S.me.cash -= 5000000; return '전 직장과 계약 분쟁이 붙었다. 배상금 −500만, 남은 한 명 덕에 품질 +0.2.'; } },
     ],
   },
 };
@@ -397,16 +453,21 @@ PEVENTS.counter = {
   get body() { const e = S.event || {}; return `${evRv().name}${josa(evRv().name, '이', '가')} ${e.days || 5}일 동안 값을 ${Math.round((1 - (e.mult || 0.85)) * 100)}% 내린다. 똑같이 내리면 손님은 지키지만 둘 다 덜 남는다(가격 전쟁). 버티면 마진은 지키고 가격에 예민한 손님을 잠시 내준다. 가격 말고 다른 무기로 맞설 수도 있다.`; },
   def: 1,
   options: [
-    { get label() { return `맞대응 할인 ${Math.round((1 - ((S.event && S.event.mult) || 0.85)) * 100)}%`; }, note: '상대 공세가 끝나면 같이 끝 · 손님은 지키고 마진은 깎인다 · 상대 공세가 2일 짧아진다 · 판촉 할인과는 큰 쪽만 적용', cost: 0,
+    { get label() { return `맞대응 할인 ${Math.round((1 - ((S.event && S.event.mult) || 0.85)) * 100)}%`; }, note: '상대 공세가 끝나면 같이 끝 · 판촉 할인과는 큰 쪽만 적용', cost: 0, sure: '손님은 지키고 마진은 깎인다 · 상대 공세 2일 단축',
       apply() { const e = S.event, rv = evRv();
         if (rv && rv.attackLeft > 2) rv.attackLeft -= 2;
         // 내 할인은 상대 공세가 끝나는 날 같이 끝난다 (endDay에서도 공세가 끝나면 지운다)
         addEffect({ key: 'counter', who: rv && rv.id, label: `맞대응 할인 · 판매가 −${Math.round((1 - e.mult) * 100)}%`, priceMul: e.mult, days: rv && rv.attackLeft > 0 ? rv.attackLeft : e.days }); return `똑같이 값을 내렸다. ${rv ? rv.name + josa(rv.name, '은', '는') : '상대는'} 공세가 안 먹히자 2일 일찍 접을 기세다.`; } },
-    { label: '버틴다', note: '0원 · 마진 유지 · 알뜰형 손님을 잠시 내준다', cost: 0, apply() { return '가격을 지키며 공세가 끝나길 기다린다.'; } },
-    { label: '차별화 광고', note: '300만 · 브랜드 +3 · 품질형·유행형 손님 +15%', cost: 3000000,
+    { label: '버틴다', note: '0원', cost: 0, sure: '마진 유지 · 알뜰형 손님을 잠시 내준다', apply() { return '가격을 지키며 공세가 끝나길 기다린다.'; } },
+    { label: '차별화 광고', note: '300만', cost: 3000000, sure: '브랜드 +3 · 품질형·유행형 손님 +15%',
       apply() { const e = S.event; S.me.B += 3; addEffect({ key: 'counterAd', label: '차별화 광고 · 품질형·유행형 매력 +15%', seg: { quality: 1.15, trend: 1.15 }, days: (e.days || 5) + 3 }); return '가격 대신 "우리 물건이 낫다"로 맞섰다. 브랜드 +3.'; } },
-    { label: '단골 쿠폰 발송', note: '100만 · 단골 손님 +35%', cost: 1000000,
+    { label: '단골 쿠폰 발송', note: '100만', cost: 1000000, sure: '단골 손님 +35%',
       apply() { const e = S.event; addEffect({ key: 'counterLoyal', label: '단골 쿠폰 · 단골 매력 +35%', seg: { loyal: 1.35, normal: 1.05 }, days: (e.days || 5) + 2 }); return '단골에게 쿠폰을 보냈다. 다니던 손님부터 지킨다.'; } },
+    { label: '끝장 가격전 (30% 할인)', note: '전단 200만 · 상대가 먼저 무너지길 건다', cost: 2000000, gamble: true,
+      odds: [[0.4, '상대가 공세를 접음 · 7일간 내 가게 매력 +15% · 브랜드 +2', 1], [0.6, '출혈 경쟁 · 8일간 판매가 −30%', -1]],
+      apply() { const rv = evRv();
+        if (roll(this) === 0) { if (rv && rv.attackLeft > 1) rv.attackLeft = 1; S.me.B += 2; addEffect({ key: 'priceWarWin', label: '가격전 승리 · 내 가게 매력 +15%', meAttract: 1.15, days: 7 }); return `${rv ? rv.name + josa(rv.name, '이', '가') : '상대가'} 먼저 손을 들었다! 공세가 내일 끝나고 7일간 내 가게 매력 +15%, 브랜드 +2.`; }
+        addEffect({ key: 'priceWar', label: '끝장 가격전 · 판매가 −30%', priceMul: 0.7, days: 8 }); return `${rv ? rv.name + josa(rv.name, '은', '는') : '상대는'} 물러서지 않았다. 출혈 경쟁으로 8일간 판매가 −30%.`; } },
   ],
 };
 export const RANDOM_EVENT_KEYS = Object.keys(PEVENTS).filter(k => PEVENTS[k].random);
