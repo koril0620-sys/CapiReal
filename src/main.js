@@ -4,9 +4,10 @@ import {
 } from './engine.js';
 import { FACE_N, GATE_WAIT_MS, RoomSession, rankRows, rankSpread, rumor, TAUNTS, TAUNT_EMOTES, TAUNT_SHOW_MS, cleanFace, faceFromNick, makeCode, startCheck, tauntChoices, tauntText, waitingFor, watchLobby } from './multi.js';
 import { mpKey, mpMode, mpTransport, useMpKey } from './net.js';
-import { myPrice, myCostMul, choicesReview, mpNewGame, act as mpAct, alive, pv, mpRetire, mpTakeOver } from './engine.js';
+import { myPrice, myCostMul, choicesReview, mpNewGame, act as mpAct, alive, pv, mpRetire, mpTakeOver, promoActive } from './engine.js';
 import { makeTracker, makeFrame, makeFull, clientFromFull, applyFrame, publicRows, settleWaiting } from './mpsync.js';
 import { initChoices, renderChoices, renderPolicy, renderReview, choicesState } from './choices.js';
+import { lightOn, stepLight, litShown } from './lights.js';
 
 const $ = s => document.querySelector(s);
 
@@ -78,7 +79,7 @@ function streetLayout() {
 const SKY = [['#2d6aa0', '#b4dcec'], ['#3a6890', '#b3cddc'], ['#46617e', '#a3b4c2'], ['#4b5565', '#8b95a2'], ['#363b46', '#666d79']];
 const skyline = [];
 (() => { let x = -4; while (x < W) { const w = 16 + (Math.random() * 30 | 0), h = 34 + (Math.random() * 54 | 0); skyline.push({ x, w, h, lit: Math.random() }); x += w + 1; } })();
-const VIS = { cust: [], queue: [], pops: [], rain: [], t: 0 };
+const VIS = { cust: [], queue: [], pops: [], rain: [], t: 0, lit: {}, hoursSeen: null, hoursGame: null, sparks: [], stars: [], daysSeen: 0, mood: null, moodT: 0 };
 
 // 엔진이 고른 손님 무리가 그대로 거리에 나온다 (1명 = 손님 S.groupSize명). 옷 색 = 손님 유형
 hooks.spawn = (list, fromHost) => {
@@ -96,15 +97,86 @@ const P_COLORS = [
 const others = () => (S && S.players ? S.order.filter(k => k !== S.cur) : []);
 const pColor = k => P_COLORS[Math.max(0, S.order.indexOf(k)) % P_COLORS.length];
 const storeColor = t => t === 'me' ? '#f0b44c' : typeof t === 'string' && t.startsWith('p:') ? (S && S.players && S.players[t.slice(2)] ? pColor(t.slice(2)).sign : '#6fd3c4') : (S && S.rivals[t] && S.rivals[t].colors ? S.rivals[t].colors.sign : '#a495ff');
-function updateVisual(gdt) {
+/* 영업시간에 따라 가게 불을 켜고 끈다. 내 가게는 고른 영업시간, 경쟁사는 기본 영업 시간표 */
+const litKey = t => t === 'me' ? 'me' : 'r' + t;
+function lightTarget(t) {
+  if (!S) return true;
+  if (t === 'me') return lightOn(S.me.hours || 'normal', S.dayFrac);
+  if (typeof t === 'string' && t.startsWith('p:')) { const P = S.players && S.players[t.slice(2)]; return !!P && !P.ended && lightOn(P.me.hours || 'normal', S.dayFrac); }   // 공유 시장: 다른 플레이어 가게는 그 사람이 고른 영업시간
+  const rv = S.rivals[t]; return !!rv && rv.state === 'open' && lightOn('normal', S.dayFrac);
+}
+const litOf = t => VIS.lit[litKey(t)] ?? 1;
+function updateLights(gdt) {
+  if (!S) return;
+  ['me', ...others().map(k => 'p:' + k), ...S.rivals.map((_, i) => i)].forEach(t => { const k = litKey(t); VIS.lit[k] = stepLight(VIS.lit[k] ?? 1, lightTarget(t), gdt); });
+  const h = S.me.hours || 'normal';
+  if (VIS.hoursGame === S && VIS.hoursSeen !== h) hooks.sfx?.('switch');   // 영업시간을 바꾼 순간: 전등 스위치 딸깍
+  if (VIS.hoursGame !== S) { VIS.daysSeen = S.days.length; VIS.sparks = []; VIS.stars = []; VIS.mood = null; }
+  VIS.hoursSeen = h; VIS.hoursGame = S;
+}
+/* ---------- 가게 상태를 거리에 보이게: 판촉 · 상품 구성 · 맞대응 · 점유율 급등 · 적자 · 이달의 가게 ---------- */
+// 지금 내 가게가 맞대응 중인 경쟁사 번호 (없으면 -1)
+function counterTarget() {
+  if (!S) return -1;
+  const e = S.effects.find(x => x.key === 'counter'); if (!e) return -1;
+  const i = S.rivals.findIndex(r => r && r.id === e.who && r.state === 'open'); return i;
+}
+// 적자가 이어지는가: 지난달 적자이고 이번 달도 적자 예상, 또는 두 달 연속 적자 (0.5초마다 다시 본다)
+function moodNow() {
+  const ms = S.months, last = ms[ms.length - 1], prev = ms[ms.length - 2];
+  if (last && prev && last.op < 0 && prev.op < 0) return 'loss';
+  if (last && last.op < 0) { const pm = projectedMonth(); if (pm.opEst < 0) return 'loss'; }
+  return null;
+}
+// 이달의 가게: 방금 끝난 달에 거리에서 점유율 1위였으면 다음 달 내내 간판에 리본
+function starOfMonth() {
+  if (!S) return null;
+  const row = S.months[S.months.length - 1]; if (!row || row.m !== S.months.length) return null;
+  const best = Math.max(0, ...(row.rivals || []).map(r => r.share || 0));
+  return row.share > best ? row.m : null;
+}
+function updateDeco(gdt, rdt) {
+  if (!S) return;
+  VIS.moodT -= rdt; if (VIS.moodT <= 0) { VIS.moodT = 0.5; VIS.mood = moodNow(); }
+  // 점유율이 하루 만에 5%p 넘게 오르면 간판 둘레에 반짝이
+  if (S.days.length > VIS.daysSeen) {
+    const d = S.days, a = d[d.length - 1], b = d[d.length - 2];
+    if (a && b && a.share - b.share >= 0.05 && !S.ended) {
+      const st = streetLayout().me;
+      for (let i = 0; i < 14; i++) VIS.stars.push({ x: st.x + 6 + Math.random() * (st.w - 12), y: 54 + Math.random() * 30, life: 1.2 + Math.random() * 1.2, ph: Math.random() * 6 });
+      VIS.pops.push({ x: st.x + st.w / 2, y: 50, life: 1.8, text: `점유율 +${Math.round((a.share - b.share) * 100)}%p`, color: '#ffe48a', big: true });
+      hooks.sfx?.('sparkle');
+    }
+    VIS.daysSeen = S.days.length;
+  }
+  for (const s of VIS.stars) s.life -= rdt;
+  VIS.stars = VIS.stars.filter(s => s.life > 0);
+  // 맞대응 중: 두 가게 가격표 사이로 불꽃이 튄다
+  const ci = counterTarget(), L = streetLayout(), cst = ci >= 0 ? L.rv[others().length + ci] : null;   // 공유 시장에서는 다른 플레이어 가게 뒤에 경쟁사가 선다
+  if (cst && gdt > 0 && VIS.sparks.length < 60) {
+    const [ax, bx] = [tagX(L.me, 'right') + 23, tagX(cst, 'left') + 23], mx = (ax + bx) / 2;
+    const n = Math.random() < 0.6 ? 2 : 1;
+    for (let i = 0; i < n; i++) {
+      const fromMe = Math.random() < 0.5, sx = fromMe ? ax + 24 : bx - 24;
+      VIS.sparks.push({ x: sx, y: 125, vx: (mx - sx) * (1.2 + Math.random()) + (Math.random() - 0.5) * 30, vy: -30 - Math.random() * 50, life: 0.35 + Math.random() * 0.35, c: Math.random() < 0.5 ? '#ffd34d' : '#ff7a3d' });
+    }
+  }
+  for (const p of VIS.sparks) { p.life -= rdt; p.x += p.vx * rdt; p.y += p.vy * rdt; p.vy += 160 * rdt; }
+  VIS.sparks = VIS.sparks.filter(p => p.life > 0);
+}
+function updateVisual(gdt, rdt = gdt) {
   VIS.t += gdt;
+  updateLights(rdt);   // 멈춘 채 영업시간을 바꿔도 불은 바로 반응한다
+  updateDeco(gdt, rdt);
   for (const q of VIS.queue) q.delay -= gdt;
+  // 문 닫은 가게로 갈 손님은 다음 날 아침 문 열 때까지 기다렸다가 나온다 (매출은 엔진이 이미 셌다: 보이는 시점만 늦춘다)
+  for (const q of VIS.queue) if (q.delay <= 0 && litOf(q.target) < 1 && !lightTarget(q.target)) q.delay = 0.15 + Math.random() * 0.9;
   const ready = VIS.queue.filter(q => q.delay <= 0);
   VIS.queue = VIS.queue.filter(q => q.delay > 0);
   for (const q of ready) {
     if (VIS.cust.length > 700) break;   // 안전장치 (보통은 닿지 않는다)
     const fromLeft = Math.random() < 0.5, y0 = 137 + (Math.random() * 9 | 0);
-    VIS.cust.push({ x: fromLeft ? -6 : W + 6, y: y0, y0, dir: fromLeft ? 1 : -1, target: q.target, buy: q.buy, seg: q.seg, state: 'walk', shirt: SEGS[q.seg].color, sp: 42 + Math.random() * 18, ph: Math.random() * 6 });
+    VIS.cust.push({ x: fromLeft ? -6 : W + 6, y: y0, y0, dir: fromLeft ? 1 : -1, target: q.target, buy: q.buy, seg: q.seg, state: 'walk', shirt: SEGS[q.seg].color, hair: HAIRS[Math.random() * HAIRS.length | 0], skin: SKINS[Math.random() * SKINS.length | 0], sp: 42 + Math.random() * 18, ph: Math.random() * 6 });
   }
   const L = streetLayout();
   for (const c of VIS.cust) {
@@ -128,7 +200,7 @@ function updateVisual(gdt) {
     }
   }
   VIS.cust = VIS.cust.filter(c => !c.dead);
-  for (const p of VIS.pops) { p.life -= gdt; p.y -= 14 * gdt; }
+  for (const p of VIS.pops) { const d = p.big ? rdt : gdt; p.life -= d; p.y -= (p.big ? 6 : 14) * d; }
   VIS.pops = VIS.pops.filter(p => p.life > 0);
   const ph = S ? S.phase : 2, want = ph === 4 ? 70 : ph === 3 ? 28 : 0;
   while (VIS.rain.length < want) VIS.rain.push({ x: Math.random() * W, y: Math.random() * H, v: 120 + Math.random() * 60 });
@@ -146,8 +218,9 @@ const STARS = Array.from({ length: 46 }, () => ({ x: Math.random() * W | 0, y: M
 const LAMPS = [8, 192, 376];
 const blinkOn = () => Math.floor(VIS.t * 2.4) % 2 === 0;
 
+const tagX = (st, side) => side === 'right' && st.wins.length === 2 ? st.x + st.w - 50 : st.x + 4;
 function priceTag(st, o) {
-  const { x, w } = st, right = o.tagSide === 'right' && st.wins.length === 2, tx = right ? x + w - 50 : x + 4;
+  const tx = tagX(st, o.tagSide);
   px(tx, 120, 46, 11, '#f3eee0');
   text(o.price, tx + 23, 125.8, "600 8.5px 'IBM Plex Sans KR', sans-serif", '#1b1f2a');
 }
@@ -185,12 +258,77 @@ function drawStore(st, o) {
   px(x + 8, 60, w - 16, 18, o.sign);
   px(x + 8, 77, w - 16, 1, 'rgba(0,0,0,.25)');
   signName(st, o);
+  signDeco(st, o);
+  if (signOff(o)) px(x + 8, 60, w - 16, 18, 'rgba(10,12,20,.55)');
   st.wins.forEach(wx => { px(wx, 86, 42, 28, '#1a1f2b'); px(wx - 2, 114, 46, 3, o.trim); });
   px(door - 11, 98, 22, 34, '#1a1f2b'); px(door - 13, 94, 26, 4, o.trim);
   ctx.globalAlpha = clamp(0.35 + o.share * 0.9, 0.25, 1); panes(st, o); ctx.globalAlpha = 1;
-  priceTag(st, o);
+  goods(st, o.line);
+  if (o.promo && !(o.lit < 0.5)) promoDeco(st, o.promo);
+  if (o.lit < 1) shutters(st, 1 - o.lit, '#6b707c');
+  if (o.lit < 0.5) closedTag(st, o); else priceTag(st, o);
   if (o.scaffold) scaffold(st, '설비 공사');
   if (o.billboard) billboard(st, o);
+}
+// 문 닫은 시간: 창과 문 위로 셔터가 내려온다 (k = 0 열림 ~ 1 다 내림)
+function shutters(st, k, color) {
+  const { door } = st;
+  const one = (sx, sy, sw, sh) => { const hh = Math.round(sh * k); if (hh < 1) return; px(sx, sy, sw, hh, color); for (let yy = sy + 2; yy < sy + hh; yy += 3) px(sx, yy, sw, 1, 'rgba(0,0,0,.25)'); px(sx, sy + hh - 1, sw, 1, 'rgba(0,0,0,.4)'); };
+  st.wins.forEach(wx => one(wx, 86, 42, 28));
+  one(door - 11, 98, 22, 34);
+}
+function closedTag(st, o) {
+  const tx = tagX(st, o.tagSide);
+  px(tx, 120, 46, 11, '#c9ccd4');
+  text('영업 종료', tx + 23, 125.8, "600 8px 'IBM Plex Sans KR', sans-serif", '#2a2d36');
+}
+// 연장 영업: 밤에 문 위로 '심야 영업' 네온이 천천히 숨 쉬듯 깜빡인다
+function lateNeon(st, a) {
+  const { door } = st, nx = door - 18, ny = 80;
+  const pulse = 0.75 + 0.25 * Math.sin(VIS.t * 3);
+  ctx.globalAlpha = a * 0.35 * pulse; px(nx - 2, ny - 2, 40, 12, '#ff5fa2');
+  ctx.globalAlpha = a; px(nx, ny, 36, 8, '#2a1030');
+  ctx.globalAlpha = a * pulse; text('심야 영업', nx + 18, ny + 4.3, "600 7px 'IBM Plex Sans KR', sans-serif", '#ff8cc0');
+  ctx.globalAlpha = 1;
+}
+// 적자가 이어지면 간판이 고장 난 형광등처럼 불규칙하게 꺼졌다 켜진다
+const signOff = o => o.loss && Math.sin(VIS.t * 23) * Math.sin(VIS.t * 7.3 + 1) > 0.45;
+// 상품 구성: 프리미엄은 금테 간판, 실속은 빨간 '실속' 딱지
+function signDeco(st, o) {
+  const { x, w } = st, sx = x + 8, sw = w - 16;
+  if (o.line === 'premium') { px(sx - 1, 59, sw + 2, 1, '#e9c65a'); px(sx - 1, 78, sw + 2, 1, '#e9c65a'); px(sx - 1, 59, 1, 20, '#e9c65a'); px(sx + sw, 59, 1, 20, '#e9c65a'); text('★', sx + 7, 69.5, "8px sans-serif", '#a87a12'); text('★', sx + sw - 7, 69.5, "8px sans-serif", '#a87a12'); }
+  if (o.line === 'value') { px(sx + sw - 22, 61, 21, 9, '#e04b3f'); text('실속', sx + sw - 11.5, 65.8, "600 7px 'IBM Plex Sans KR', sans-serif", '#fff'); }
+}
+// 진열창 안 상품: 프리미엄은 받침대 위에 몇 개만, 실속은 상자를 수북이
+function goods(st, line) {
+  if (line === 'premium') st.wins.forEach(wx => { for (let i = 0; i < 3; i++) { const gx = wx + 7 + i * 12; px(gx, 108, 8, 4, '#d9c48a'); px(gx + 2, 103, 4, 5, i === 1 ? '#c94c6a' : '#5a6fc0'); px(gx + 3, 102, 2, 1, '#fff6d8'); } });
+  else if (line === 'value') st.wins.forEach(wx => { for (let r = 0; r < 2; r++) for (let i = 0; i < 6 - r; i++) { const gx = wx + 3 + i * 6 + r * 3, gy = 107 - r * 5; px(gx, gy, 5, 5, '#b98a52'); px(gx, gy, 5, 1, '#8a6238'); if ((i + r) % 2 === 0) px(gx + 1, gy + 2, 2, 2, '#e04b3f'); } });
+}
+// 판촉 중: 간판 아래 현수막 + 문 양옆 풍선
+const PROMO_BANNER = { sale: ['10% 할인 중', '#e04b3f'], bundle: ['3+1 행사', '#e07b1f'], coupon: ['단골 쿠폰', '#3f8fd9'] };
+function promoDeco(st, key) {
+  const { x, w, door } = st, [label, col] = PROMO_BANNER[key] || ['행사 중', '#e04b3f'];
+  const bw = Math.min(w - 24, 70), bx = x + w / 2 - bw / 2;
+  px(bx - 2, 79, 1, 1, '#6d7486'); px(bx + bw + 1, 79, 1, 1, '#6d7486');
+  px(bx, 79, bw, 9, col); px(bx, 88, bw, 1, 'rgba(0,0,0,.3)');
+  text(label, bx + bw / 2, 83.8, "600 7px 'IBM Plex Sans KR', sans-serif", '#fff');
+  [[x + 4, '#f2675f', 0], [x + w - 5, '#5fb2f2', 1.7]].forEach(([bx2, c, ph]) => {   // 풍선은 가게 양쪽 끝 벽에
+    const by = 84 + Math.round(Math.sin(VIS.t * 2.6 + ph) * 1.5);
+    px(bx2 - 3, by, 6, 6, c); px(bx2 - 2, by - 1, 4, 1, c); px(bx2 - 2, by + 6, 4, 1, c); px(bx2 - 2, by + 1, 1, 2, 'rgba(255,255,255,.6)');
+    px(bx2, by + 7, 1, 116 - by - 7, '#d6d9de');
+  });
+}
+// 3+1 행사 중에는 문 앞에 줄이 선다
+const LINE_SHIRTS = ['#58b07a', '#4a8ad9', '#d07aa0', '#e0e0e0', '#c9a64a'];
+function queueLine(st) {
+  for (let i = 0; i < 5; i++) drawPerson({ x: st.door - 18 - i * 11, y: 141 + (i % 2), dir: 1, state: 'idle', ph: 0, shirt: LINE_SHIRTS[i], hair: HAIRS[i % HAIRS.length], skin: SKINS[i % SKINS.length] });
+}
+// 이달의 가게 리본
+function ribbon(st, m) {
+  const x = st.x + 10, y = 53;
+  px(x, y, 56, 9, '#c9343f'); px(x + 56, y, 3, 4, '#c9343f'); px(x + 56, y + 5, 3, 4, '#c9343f');
+  px(x, y + 9, 56, 1, 'rgba(0,0,0,.35)');
+  text(`${m}월 이달의 가게`, x + 28, y + 4.8, "600 6.5px 'IBM Plex Sans KR', sans-serif", '#ffe9a8');
 }
 // 폐업한 자리 / 개업 준비 중인 자리
 function drawShut(st, o) {
@@ -213,17 +351,27 @@ function drawShut(st, o) {
 function glowStore(st, o, a) {
   const { x, w } = st;
   if (o.state && o.state !== 'open') return;
-  if (a > 0.02) {
-    ctx.globalAlpha = a;
+  const lit = litShown(o.lit ?? 1, VIS.t), la = a * lit;
+  if (la > 0.02) {
+    ctx.globalAlpha = signOff(o) ? la * 0.2 : la;
     px(x + 8, 60, w - 16, 18, o.sign);
     signName(st, o);
-    ctx.globalAlpha = a * clamp(0.45 + o.share * 0.8, 0.3, 1); panes(st, o);
-    ctx.globalAlpha = a * 0.16 * clamp(0.4 + o.share, 0.3, 1.2); px(x + 6, 132, w - 12, 12, o.glass);
-    ctx.globalAlpha = a; priceTag(st, o);
+    signDeco(st, o);
+    ctx.globalAlpha = la * clamp(0.45 + o.share * 0.8, 0.3, 1); panes(st, o);
+    ctx.globalAlpha = la; goods(st, o.line);
+    ctx.globalAlpha = la * (o.late ? 0.24 : 0.16) * clamp(0.4 + o.share, 0.3, 1.2); px(x + 6, 132, w - 12, 12, o.glass);
+    ctx.globalAlpha = 1;
+  }
+  if (a > 0.02 && (o.lit ?? 1) < 1) { ctx.globalAlpha = a * 0.85; shutters(st, 1 - o.lit, '#3a3f4c'); ctx.globalAlpha = 1; }
+  if (a > 0.02) {   // 가격표·광고판은 문 닫아도 거리 불빛에 보인다 (닫힌 동안은 '영업 종료' 표지)
+    ctx.globalAlpha = a * (o.lit < 0.5 ? 0.6 : Math.max(0.6, lit));
+    if (o.lit < 0.5) closedTag(st, o); else priceTag(st, o);
     if (o.billboard) billboard(st, o);
     ctx.globalAlpha = 1;
   }
-  if (o.discount && blinkOn()) {
+  if (o.late && a > 0.3 && o.lit >= 1) lateNeon(st, (a - 0.3) / 0.7);
+  if (o.promo && a > 0.02 && (o.lit ?? 1) >= 0.5) { ctx.globalAlpha = a * 0.9; promoDeco(st, o.promo); ctx.globalAlpha = 1; }
+  if (o.discount && (o.lit ?? 1) >= 0.5 && blinkOn()) {
     if (st.wide) { px(x + 18, 79, w - 36, 9, '#f2675f'); text(o.discount, x + w / 2, 83.8, "600 7.5px 'IBM Plex Sans KR', sans-serif", '#fff'); }
     else { px(x + 4, 79, w - 8, 9, '#f2675f'); text(o.discountShort, x + w / 2, 83.8, "600 7px 'IBM Plex Sans KR', sans-serif", '#fff'); }
   }
@@ -244,15 +392,35 @@ function drawBubble(say) {
   const img = rv.ceo.img ? imgOf(rv.ceo.img) : null; if (img && img.complete && img.naturalWidth) { ctx.imageSmoothingEnabled = false; ctx.drawImage(img, bx + pad, by + pad, av, av); }
   lines.forEach((ln, i) => text(ln, bx + av + pad * 2, by + pad + 5 + i * 9 + (lines.length === 1 ? (av - 9) / 2 : 0), "600 7.5px 'IBM Plex Sans KR', sans-serif", '#17123a', 'left'));
 }
+/* 손님: 어두운 윤곽선이 있는 16px 사람. 머리카락·피부·눈·셔츠(=손님 유형 색)·팔·바지·신발, 4프레임 걷기 */
+const HAIRS = ['#2b2018', '#3d2b1f', '#5a3b22', '#1c1c24', '#8a5a2b', '#b9b2a6'];
+const SKINS = ['#f0c9a0', '#e2b48a', '#c99470'];
+const OUT = '#141822';
+const shade = (hex, k) => { const [r, g, b] = hexRGB(hex); return `rgb(${Math.round(r * k)},${Math.round(g * k)},${Math.round(b * k)})`; };
 function drawPerson(c) {
   if (c.state === 'inside') return;
-  const x = Math.round(c.x), y = Math.round(c.y), step = Math.floor(c.ph) % 2;
-  px(x - 1, y - 11, 3, 3, '#f0c9a0');
-  px(x - 2, y - 8, 5, 5, c.shirt);
-  px(x - 1 + (step ? -1 : 0), y - 3, 1, 3, '#2b2f3a');
-  px(x + 1 + (step ? 1 : 0), y - 3, 1, 3, '#2b2f3a');
+  const x = Math.round(c.x), y = Math.round(c.y);
+  const moving = c.state !== 'idle', fr = moving ? Math.floor(c.ph * 0.8) % 4 : 0;   // 0 모음 · 1 벌림 · 2 모음 · 3 반대로 벌림
+  const bob = moving && (fr === 1 || fr === 3) ? 1 : 0, side = c.state === 'walk' || c.state === 'leave' || c.state === 'idle';
+  const face = side ? (c.dir > 0 ? 1 : -1) : 0, hair = c.hair || HAIRS[0], skin = c.skin || SKINS[0];
+  const top = y - 16 + bob;
+  px(x - 4, y, 9, 1, 'rgba(0,0,0,.28)');   // 그림자
+  // 다리 (윤곽 → 바지 → 신발)
+  const open = fr === 1 || fr === 3, back = fr === 1 ? 0 : 1;   // 벌린 프레임마다 뒤쪽 다리를 바꿔 걷는 느낌을 낸다
+  [open ? x - 3 : x - 2, open ? x + 2 : x + 1].forEach((lx, i) => { px(lx - 1, y - 5, 4, 5, OUT); px(lx, y - 5, 2, 4, open && i === back ? '#283149' : '#3a4768'); px(lx, y - 1, 2, 1, '#111'); });
+  // 몸통 + 팔
+  px(x - 4, top + 6, 8, 7, OUT);
+  px(x - 3, top + 7, 6, 5, c.shirt); px(x - 3, top + 11, 6, 1, shade(c.shirt, 0.75));
+  const sw = moving ? (fr === 1 ? 1 : fr === 3 ? -1 : 0) : 0;
+  px(x - 5, top + 7 + sw, 2, 4, OUT); px(x - 5, top + 7 + sw, 1, 3, shade(c.shirt, 0.8)); px(x - 5, top + 10 + sw, 1, 1, skin);
+  px(x + 3, top + 7 - sw, 2, 4, OUT); px(x + 4, top + 7 - sw, 1, 3, shade(c.shirt, 0.8)); px(x + 4, top + 10 - sw, 1, 1, skin);
+  // 머리 (윤곽 → 얼굴 → 머리카락 → 눈)
+  px(x - 3, top, 7, 7, OUT);
+  px(x - 2, top + 1, 5, 5, skin);
+  if (face === 0) { px(x - 2, top + 1, 5, 2, hair); px(x - 1, top + 4, 1, 1, OUT); px(x + 1, top + 4, 1, 1, OUT); }
+  else { px(x - 2, top + 1, 5, 2, hair); px(face > 0 ? x - 2 : x + 2, top + 3, 1, 2, hair); px(face > 0 ? x + 1 : x - 1, top + 4, 1, 1, OUT); }
   // 산 손님은 그 가게 색 봉투를 들고 나온다
-  if (c.buy && (c.state === 'exit' || c.state === 'leave')) { const bx = c.dir > 0 ? x + 3 : x - 5; px(bx, y - 6, 3, 4, storeColor(c.target)); px(bx + 1, y - 7, 1, 1, '#2b2f3a'); }
+  if (c.buy && (c.state === 'exit' || c.state === 'leave')) { const bx = face >= 0 ? x + 5 : x - 8; px(bx - 1, top + 9, 5, 6, OUT); px(bx, top + 10, 3, 4, storeColor(c.target)); px(bx + 1, top + 8, 1, 2, OUT); }
 }
 
 /* 하루 = 낮(앞 절반) + 밤(뒤 절반). 밝기는 사인 곡선으로 새벽·노을을 지나간다. */
@@ -283,13 +451,15 @@ function draw() {
   const me = S ? S.me : { price: 12000 }, share = S ? (S.lastShare ?? 0.5) : 0.5;
   const pend = S ? S.pending : [], L = streetLayout(), nOpen = S ? openCount() : 2;
   const oMe = { name: S && S.players ? (profile ? profile.nick : '내 가게') : '캐피상회', face: S && S.players ? myFaceSrc() : null, wall: '#6e4b33', wallLine: 'rgba(0,0,0,.12)', trim: '#3d2a1c', sign: '#f0b44c', signText: '#2a1b08', signDark: '#2a1b08', glass: '#ffd98a', share: relShare(share, nOpen),
-    price: fmtWon(me.price), tagSide: 'right', scaffold: pend.some(p => p.who === 'me' && (p.kind === 'q' || p.kind === 'cost' || p.kind === 'remodel')), billboard: pend.some(p => p.who === 'me' && p.kind === 'mkt') };
+    price: fmtWon(me.price), tagSide: 'right', scaffold: pend.some(p => p.who === 'me' && (p.kind === 'q' || p.kind === 'cost' || p.kind === 'remodel')), billboard: pend.some(p => p.who === 'me' && p.kind === 'mkt'), lit: litOf('me'), late: !!S && S.me.hours === 'long',
+    promo: S ? promoActive()?.promo : null, line: S ? S.me.line : 'standard', loss: VIS.mood === 'loss' };
+  const star = starOfMonth();
   const rivalsNow = S ? S.rivals : [null];
   const oRvs = rivalsNow.map(rv => {
     if (!rv) return { ...MAIN_COLORS, name: '뉴웨이브', signDark: '#17123a', share: 1 - share, price: fmtWon(12000), tagSide: 'left', state: 'open' };
     if (rv.state !== 'open') return { state: rv.state, name: rv.name };
     const c = rv.colors, pct30 = Math.round((1 - rv.mult) * 100);
-    return { ...c, name: rv.name, signDark: c.signText, share: relShare(rv.lastShare ?? 1 / nOpen, nOpen), state: 'open',
+    return { ...c, name: rv.name, signDark: c.signText, share: relShare(rv.lastShare ?? 1 / nOpen, nOpen), state: 'open', lit: litOf(S.rivals.indexOf(rv)),
       price: fmtWon(shownPrice(rv)) + (D().infoDelay ? '*' : ''), tagSide: 'left', scaffold: pend.some(p => p.who === rv.id && p.kind === 'q'), billboard: pend.some(p => p.who === rv.id && p.kind === 'mkt'),
       discount: rv.attackLeft > 0 ? `${rv.label} · ${rv.attackLeft}일 남음` : null, discountShort: rv.attackLeft > 0 ? `할인${pct30}% · ${rv.attackLeft}일` : null };
   });
@@ -297,7 +467,7 @@ function draw() {
   const oPs = others().map(k => {
     const P = S.players[k], c = pColor(k);
     if (P.ended) return { state: 'closed', name: P.nick };
-    return { ...c, name: P.nick, face: faceOf(P.nick, P.face), signDark: c.signText, share: relShare(P.lastShare ?? 1 / nOpen, nOpen), state: 'open', price: fmtWon(P.me.price), tagSide: 'left' };
+    return { ...c, name: P.nick, face: faceOf(P.nick, P.face), signDark: c.signText, share: relShare(P.lastShare ?? 1 / nOpen, nOpen), state: 'open', price: fmtWon(P.me.price), tagSide: 'left', lit: litOf('p:' + k), late: P.me.hours === 'long', line: P.me.line || 'standard' };
   });
   oRvs.unshift(...oPs);
   drawStore(L.me, oMe);
@@ -307,6 +477,7 @@ function draw() {
   px(0, 150, W, 2, '#8a8f9c'); px(0, 152, W, 24, '#252932');
   for (let x = 8; x < W; x += 32) px(x, 163, 14, 2, '#c8b878');
   for (const c of VIS.cust) if (c.state === 'enter' || c.state === 'exit') drawPerson(c);
+  if (oMe.promo === 'bundle' && oMe.lit >= 1) queueLine(L.me);
   for (const c of VIS.cust) if (c.state === 'walk' || c.state === 'leave') drawPerson(c);
   ctx.strokeStyle = 'rgba(190,205,225,.55)'; ctx.lineWidth = 1;
   for (const r of VIS.rain) { ctx.beginPath(); ctx.moveTo(r.x, r.y); ctx.lineTo(r.x - 1.5, r.y + 5); ctx.stroke(); }
@@ -315,7 +486,8 @@ function draw() {
   if (dark > 0.01) { ctx.fillStyle = `rgba(6,10,28,${(0.6 * dark).toFixed(3)})`; ctx.fillRect(0, 0, W, H); }
   if (dark > 0.05) {
     ctx.globalAlpha = dark * 0.85;
-    for (const s of skyline) for (let wy = 132 - s.h + 5; wy < 126; wy += 7) for (let wx = s.x + 3; wx < s.x + s.w - 3; wx += 6) if (((wx * 7 + wy * 13 + Math.floor(s.lit * 10)) % 3) === 0) px(wx, wy, 2, 3, '#ffd68c');
+    const fronts = [L.me, ...L.rv].filter(Boolean), behind = (wx, wy) => wy + 3 > 52 && fronts.some(st => wx + 2 > st.x - 2 && wx < st.x + st.w + 2);   // 가게 건물 뒤에 가린 창은 켜지 않는다
+    for (const s of skyline) for (let wy = 132 - s.h + 5; wy < 126; wy += 7) for (let wx = s.x + 3; wx < s.x + s.w - 3; wx += 6) if (((wx * 7 + wy * 13 + Math.floor(s.lit * 10)) % 3) === 0 && !behind(wx, wy)) px(wx, wy, 2, 3, '#ffd68c');
     ctx.globalAlpha = 1;
     for (const lx of L.lamps) {
       const rg = ctx.createRadialGradient(lx, 96, 1, lx, 120, 40);
@@ -325,8 +497,12 @@ function draw() {
     }
   }
   glowStore(L.me, oMe, dark); oRvs.forEach((o, i) => { if (L.rv[i]) glowStore(L.rv[i], o, dark); });
+  if (star) ribbon(L.me, star);
+  for (const s of VIS.stars) { const tw = Math.sin(VIS.t * 9 + s.ph) > 0; ctx.globalAlpha = clamp(s.life / 0.6, 0, 1); px(s.x, s.y - 2, 1, 5, '#fff3b0'); px(s.x - 2, s.y, 5, 1, '#fff3b0'); if (tw) px(s.x, s.y, 1, 1, '#ffffff'); ctx.globalAlpha = 1; }
+  for (const p of VIS.sparks) { ctx.globalAlpha = clamp(p.life / 0.25, 0, 1); px(p.x, p.y, 2, 2, p.c); ctx.globalAlpha = 1; }
+  if (counterTarget() >= 0 && L.rv[counterTarget()] && blinkOn()) { const mx = (tagX(L.me, 'right') + 23 + tagX(L.rv[counterTarget()], 'left') + 23) / 2; text('VS', mx, 116, "13px 'Do Hyeon', sans-serif", '#ffcf4d'); }
   if (S && S.say && Date.now() - S.say.t < 4500) drawBubble(S.say);
-  for (const p of VIS.pops) { ctx.globalAlpha = clamp(p.life / 0.7, 0, 1); text(p.text || (p.me ? '+₩' : '•'), p.x, p.y, "600 8px 'IBM Plex Sans KR', sans-serif", p.color || (p.me ? '#f0b44c' : '#a495ff')); ctx.globalAlpha = 1; }
+  for (const p of VIS.pops) { ctx.globalAlpha = clamp(p.life / 0.7, 0, 1); text(p.text || (p.me ? '+₩' : '•'), p.x, p.y, p.big ? "13px 'Do Hyeon', sans-serif" : "600 8px 'IBM Plex Sans KR', sans-serif", p.color || (p.me ? '#f0b44c' : '#a495ff')); ctx.globalAlpha = 1; }
 }
 
 /* ---------- 화면 갱신 ---------- */
@@ -366,15 +542,15 @@ hooks.banner = row => {
   const pc = el('stPhase');
   pc.textContent = row.next !== row.phase ? `다음 달 경기: ${PHASES[row.phase].name} → ${PHASES[row.next].name}` : `다음 달 경기: ${PHASES[row.next].name} 유지`;
   pc.className = 'chip ph-' + row.next;
+  renderSettleTiles(row, prev);
   kv(el('stPL'), [
     ['매출', fmtM(row.rev)], ['원가(변동비)', '−' + fmtM(row.var)], ['고정비', '−' + fmtM(row.fixed)], ['이자', man(row.interest) ? '−' + fmtM(row.interest) : '0만'], ...(row.deposit ? [['예금 이자 (무차입 계약)', '+' + fmtM(row.deposit), 'pos']] : []),
-    ['영업이익', fmtS(row.op), row.op >= 0 ? 'pos' : 'neg'], ['투자·기타 지출', row.invest ? '−' + fmtM(row.invest) : '0만'],
+    ['영업이익', fmtS(row.op), (row.op >= 0 ? 'pos' : 'neg') + ' tot'], ['투자·기타 지출', row.invest ? '−' + fmtM(row.invest) : '0만'],
   ]);
   kv(el('stState'), [
-    ['월말 현금', fmtM(row.cash)], ['순자산', fmtM(row.capital), row.capital < 0 ? 'neg' : ''],
-    ['점유율', pct(row.share) + (prev ? ` (지난달 ${pct(prev.share)})` : '') + (row.n > 2.05 ? ` · 공정 몫 ${pct(1 / row.n)}` : '')],
+    ['월말 현금', fmtM(row.cash)], ['빚 (대출+긴급)', fmtM(row.debt), row.debt > 0 ? '' : 'pos'],
     ['거리의 가게', `${Math.round(row.n)}곳 · 경쟁 ${row.tier}단계`],
-    ['파산선까지 여유', fmtM(row.margin) + (prev ? ` (지난달 ${fmtM(prev.margin)})` : ''), row.margin < 10000000 ? 'neg' : row.margin < 25000000 ? '' : 'pos'],
+    ['공정 몫', pct(1 / row.n)],
     ['신용등급', CREDIT[S.me.credit].g],
   ]);
   kv(el('stCust'), [
@@ -391,7 +567,6 @@ hooks.banner = row => {
   for (const it of S.log.filter(x => x.g >= from && x.g <= to).reverse()) { const d = document.createElement('div'); d.className = 'k-' + it.kind; const a = document.createElement('span'); a.textContent = dateLabel(Math.min(it.g, to - 1)); const b = document.createElement('span'); b.textContent = it.text; d.append(a, b); log.append(d); }
   if (!log.children.length) log.textContent = '특별한 일이 없었다.';
   S.settleOpen = row.m;   // 결산 창이 열린 채 새로고침해도 이어하기에서 다시 띄운다
-  lastSettleRow = row; resetAi('stAiBtn', 'stAi', '✨ 조언자에게 AI 조언 듣기');
   renderPolicy();
   pauses.add('settle');
   el('settleModal').hidden = false;
@@ -400,6 +575,24 @@ hooks.banner = row => {
   if (S.players && S.ended) { el('stOk').textContent = '확인'; }
   gate = null; mpProgress(true); mpSave();   // 멀티플레이: 이 달 말에 닿았다고 알린다
 };
+// 결산 맨 위 큰 숫자 4개: 영업이익 · 순자산 · 파산선까지 여유 · 점유율 (지난달과 비교)
+function renderSettleTiles(row, prev) {
+  const diff = (a, b, f) => { if (b == null) return '첫 달'; const d = a - b; return `지난달보다 ${d >= 0 ? '+' : '−'}${f(Math.abs(d))}`; };
+  const tiles = [
+    ['영업이익', fmtS(row.op), row.op >= 0 ? 'good' : 'bad', diff(row.op, prev && prev.op, fmtM)],
+    ['순자산 (현금 − 빚)', fmtM(row.capital), row.capital < 0 ? 'bad' : '', diff(row.capital, prev && prev.capital, fmtM)],
+    ['파산선까지 여유', fmtM(row.margin), row.margin < 10000000 ? 'bad' : row.margin < 25000000 ? 'warn' : 'good', `파산선 ${fmtM(bankruptLine())}`],
+    ['점유율', pct(row.share), row.share >= 1 / row.n ? 'good' : 'warn', diff(Math.round(row.share * 100), prev && Math.round(prev.share * 100), v => v + '%p') + ` · 공정 몫 ${pct(1 / row.n)}`],
+  ];
+  const box = el('stTiles'); box.innerHTML = '';
+  for (const [lb, v, cls, sub] of tiles) {
+    const t = document.createElement('div'); t.className = 'st-tile ' + cls;
+    const a = document.createElement('span'); a.className = 'lb'; a.textContent = lb;
+    const b = document.createElement('span'); b.className = 'v'; b.textContent = v;
+    const c = document.createElement('span'); c.className = 'sub'; c.textContent = sub;
+    t.append(a, b, c); box.append(t);
+  }
+}
 // 손님 유형표: 유형 · 거리 비중 · 내 점유율(막대) · 숫자
 function renderSegs(box, mix, share, prevShare) {
   let h = '<span class="h">유형</span><span class="h"></span><span class="h">거리 비중</span><span class="h">내 점유율</span>';
@@ -424,11 +617,11 @@ hooks.event = () => {
   ev.options.forEach((o, i) => {
     const b = document.createElement('button'); b.type = 'button'; b.className = 'opt'; b.id = 'evopt' + i;
     const t = document.createElement('b'); t.textContent = o.label; const n = document.createElement('small'); n.textContent = o.note + (!canPay(o) ? ' · 현금 부족' : '');
-    b.append(t, n); b.disabled = !canPay(o);
+    if (o.gamble) { b.classList.add('gamble'); const g = document.createElement('span'); g.className = 'gbadge'; g.textContent = '🎲 도박'; t.append(' ', g); }
+    b.append(t, n, oddsView(o)); b.disabled = !canPay(o);
     b.addEventListener('click', () => { if (locked()) return toast('정지 중에는 고를 수 없다. 시간을 다시 흐르게 하자.'); resolveEvent(i, false); });
     box.append(b);
   });
-  if (shownEventKey !== S.event.key + S.event.g) { shownEventKey = S.event.key + S.event.g; resetAi('evAiBtn', 'evAi', '✨ 조언자에게 선택지 비교 듣기'); }
   modal.hidden = false;
   if (!timed) pauses.add('event');
 };
@@ -710,8 +903,30 @@ function renderLedger() {
   for (const it of [...S.log].reverse()) { const d = document.createElement('div'); d.className = 'k-' + it.kind; const a = document.createElement('span'); a.textContent = dateLabel(it.g); const b = document.createElement('span'); b.textContent = it.text; d.append(a, b); log.append(d); }
 }
 
+/* ---------- 누를 수 없는 버튼의 이유 말풍선 ----------
+   비활성 버튼은 마우스 이벤트를 받지 않는 브라우저가 있어, 마우스가 움직일 때 :hover 상태로 찾는다.
+   말풍선은 body에 붙여서 카드 경계·겹침에 가리지 않게 한다. */
+(() => {
+  const tip = document.createElement('div'); tip.id = 'whyTip'; tip.hidden = true; tip.setAttribute('role', 'tooltip'); document.body.append(tip);
+  let raf = 0;
+  document.addEventListener('mousemove', () => {
+    if (raf) return;
+    raf = requestAnimationFrame(() => {
+      raf = 0;
+      const t = [...document.querySelectorAll('[data-why]:hover')].pop();
+      if (!t || !t.dataset.why) { tip.hidden = true; return; }
+      tip.textContent = t.dataset.why; tip.hidden = false;
+      const r = t.getBoundingClientRect(), w = tip.offsetWidth, h = tip.offsetHeight;
+      const x = Math.min(Math.max(8, r.left + r.width / 2 - w / 2), innerWidth - w - 8);
+      const y = r.top - h - 6 >= 8 ? r.top - h - 6 : r.bottom + 6;
+      tip.style.left = x + 'px'; tip.style.top = y + 'px';
+    });
+  }, { passive: true });
+  for (const ev of ['scroll', 'mousedown', 'keydown']) addEventListener(ev, () => { tip.hidden = true; }, { passive: true, capture: true });
+})();
+
 /* ---------- AI 조언 (서버 /api/advisor) ----------
-   AI가 들어가는 자리: month(월말 결산) · final(결과 화면) · event(결정 이벤트 창) · live(진행 중 조언자 카드).
+   AI가 들어가는 자리: month(월말 결산) · final(결과 화면) · live(진행 중 조언자 카드). 결정 이벤트 창에는 조언 버튼을 두지 않는다 (확률표를 직접 보여 준다).
    키·모델·공급자는 서버 환경변수로만 정한다 (README 'AI 조언 설정'). 키가 없으면 각 자리에 기본 브리핑이 나온다. */
 const AI = { ready: null, model: null, reason: null };
 async function checkAi() {
@@ -722,8 +937,9 @@ async function checkAi() {
   } catch (e) { Object.assign(AI, { ready: false, reason: 'NO_SERVER' }); }
   el('aiStatus').textContent = AI.ready ? `AI 조언 연결됨 (${AI.model}) · 10분에 12번까지` : 'AI 조언 아직 연결 안 됨 · 버튼을 누르면 기본 브리핑이 나온다';
 }
-checkAi();
+// 게임을 시작할 때는 AI에 연결하지 않는다. 조언 버튼을 처음 누를 때 한 번만 확인한다.
 async function askAdvisor(kind, data) {
+  if (AI.ready === null) await checkAi();
   if (AI.ready === false) throw new Error(AI.reason || 'NO_KEY');   // 연결 안 된 걸 이미 알면 서버를 부르지 않는다
   const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), 25000);
   try {
@@ -741,10 +957,6 @@ function stateNow() {
   const me = S.me, capital = me.cash - me.debt - me.emerg;
   return { difficulty: DIFF[S.cfg.diff].name, date: dateLabel(S.g), phase: PHASES[S.phase].name, cash_man: man(me.cash), netWorth_man: man(capital), debt_man: man(me.debt + me.emerg),
     marginToBankruptcy_man: man(capital - bankruptLine()), creditGrade: CREDIT[me.credit].g, myPrice: me.price, myQuality: +me.Q.toFixed(1), myBrand: Math.round(me.B), shareToday: Math.round((S.lastShare ?? 0.5) * 100), storesOnStreet: openCount(), choices: choicesState() };
-}
-function eventPayload() {
-  const ev = PEVENTS[S.event.key];
-  return { ...stateNow(), event: { title: ev.title, body: ev.body, options: ev.options.map(o => ({ label: o.label, note: o.note, cost_man: man(o.cost), affordable: canPay(o) })) }, timed: S.event.ticksLeft != null };
 }
 function livePayload() {
   const pm = projectedMonth(), m = S.mon;
@@ -799,12 +1011,25 @@ function wireAi(btnId, boxId, getPayload, kind, fallback) {
     }
   });
 }
-let lastSettleRow = null;
-wireAi('stAiBtn', 'stAi', () => monthPayload(lastSettleRow), 'month', () => `${lastSettleRow.m}월 영업이익 ${fmtS(lastSettleRow.op)}, 점유율 ${pct(lastSettleRow.share)}. 장부에서 지난달과 나란히 비교해 보자.`);
 wireAi('rpAiBtn', 'rpAi', () => finalPayload(evaluate()), 'final', () => el('rpBrief').textContent);
-wireAi('evAiBtn', 'evAi', eventPayload, 'event', () => `선택지마다 지금 드는 돈과 운에 맡기는 부분이 다르다. 현금 ${fmtM(S.me.cash)}, 파산선까지 ${fmtM(S.me.cash - S.me.debt - S.me.emerg - bankruptLine())}을 놓고 생각해 보자.`);
 wireAi('liveAiBtn', 'liveAi', livePayload, 'live', () => { const pm = projectedMonth(); return `이번 달 예상 영업이익 ${fmtS(pm.opEst)}, 오늘 점유율 ${pct(S.lastShare ?? 0.5)}. 경쟁사 가격과 내 원가를 나란히 보자.`; });
 function resetAi(btnId, boxId, label) { const b = el(btnId); b.hidden = false; b.disabled = false; b.textContent = label; el(boxId).hidden = true; el(boxId).textContent = ''; }
+// 선택지 결과 미리보기: 확률 막대 + 결과별 확률 (확률표는 engine.js PEVENTS의 odds·sure)
+function oddsView(o) {
+  const w = document.createElement('div'); w.className = 'odds';
+  const rows = o.odds || [[1, o.sure || '결과 정해짐', 0]];
+  if (o.odds) {
+    const bar = document.createElement('div'); bar.className = 'obar';
+    for (const [p, , tone] of rows) { const seg = document.createElement('i'); seg.className = 't' + tone; seg.style.flex = String(p); bar.append(seg); }
+    w.append(bar);
+  }
+  for (const [p, txt, tone] of rows) {
+    const r = document.createElement('div'); r.className = 'orow t' + tone;
+    const pc = document.createElement('b'); pc.textContent = o.odds ? Math.round(p * 100) + '%' : '확실';
+    r.append(pc, ' ' + txt); w.append(r);
+  }
+  return w;
+}
 
 /* ---------- 결과 리포트 ---------- */
 function showReport() {
@@ -879,7 +1104,9 @@ function renderEdge(r) {
   ]);
   const note = document.createElement('div'); note.className = 'note';
   note.textContent = `등급은 번 돈이 아니라 같은 시장의 기준 가게보다 얼마나 잘했는지로 매긴다. 경기가 나쁜 시장이면 돈을 잃어도 기준 가게보다 덜 잃으면 높은 등급이다. `
-    + `이 난도 기준: S ${fmtS(gS)} 이상 · A ${fmtS(gA)} · B ${fmtS(gB)} · C ${fmtS(gC)} · 그 아래 D` + (S.cfg.contract !== 'none' ? ' · 계약에 성공하면 한 단계 위' : '') + (r.clear ? '' : ' · 파산하면 F');
+    + `이 난도 기준: S ${fmtS(gS)} 이상 · A ${fmtS(gA)} · B ${fmtS(gB)} · C ${fmtS(gC)} · 그 아래 D` + (S.cfg.contract !== 'none' ? ' · 계약에 성공하면 한 단계 위' : '') + (r.clear ? '' : ' · 파산하면 F')
+    + ` · 단, 시작 자금의 ${Math.round(BAL.gradeCapLoss * 100)}%보다 많이 잃으면 최대 C, 돈을 벌었으면 최소 C.`
+    + (r.guard === 'cap' ? ' 이번 판은 크게 잃어서 C로 묶였다.' : r.guard === 'floor' ? ' 이번 판은 돈을 벌어서 C로 올렸다.' : '');
   box.append(head, grid, note);
 }
 
@@ -982,8 +1209,9 @@ renderAlloc();
     add('목표: ' + v.goal);
     for (const x of v.perks || []) add('＋ ' + x, 'ct-perk');
     for (const x of v.limits || []) add('－ ' + x, 'ct-limit');
-    if (v.fail) { add('실패: ' + v.fail); add('보상: 성공하면 최종 등급 +1'); }
-    if (v.concept) add('경제 개념: ' + v.concept, 'ct-concept');
+    // 실패 조건은 마우스를 올리면 보인다 (시작 화면을 한 화면에 담으려고 카드에는 한 줄로 줄인다)
+    if (v.fail) b.title = `실패: ${v.fail}\n보상: 성공하면 최종 등급 +1`;
+    if (v.concept) add(`성공 시 등급 +1 · 경제 개념: ${v.concept}`, 'ct-concept');
     b.append(t, lines);
     b.addEventListener('click', () => { pick.contract = k; box.querySelectorAll('.opt').forEach(o => o.setAttribute('aria-pressed', String(o === b))); });
     box.append(b);
@@ -2020,6 +2248,8 @@ function playSFX(key) {
 // 합성 효과음: 파일 없이 Web Audio로 만든다 (구매·공세·새 가게·폐업·충격·이벤트·클리어·파산)
 // 음표: [주파수, 시작(초), 길이(초), 파형, 음량, 끝 주파수(선택)]
 const SYNTH = {
+  sparkle:  { notes: [[1319, 0, 0.08, 'triangle', 0.05], [1760, 0.07, 0.08, 'triangle', 0.05], [2093, 0.14, 0.16, 'triangle', 0.05]] },
+  switch:   { gap: 0.3, notes: [[1800, 0, 0.025, 'square', 0.04], [900, 0.03, 0.04, 'square', 0.03]] },   // 전등 스위치 딸깍
   coin:     { gap: 0.45, notes: [[1047, 0, 0.07, 'triangle', 0.03], [1568, 0.05, 0.1, 'triangle', 0.025]] },   // 손님이 몰려도 0.45초에 한 번까지, 부드러운 삼각파
   attack:   { notes: [[523, 0, 0.16, 'sawtooth', 0.07, 392], [523, 0.2, 0.16, 'sawtooth', 0.07, 392], [523, 0.4, 0.22, 'sawtooth', 0.07, 349]] },
   open:     { notes: [[784, 0, 0.18, 'triangle', 0.12], [659, 0.18, 0.28, 'triangle', 0.12]] },
@@ -2114,7 +2344,7 @@ function frame(now) {
     S.dayFrac = clamp((S.tick + acc / tickSec) / TICKS, 0, 1);
     if (S.event && S.event.ticksLeft != null) el('evTimer').style.width = clamp((S.event.ticksLeft - acc / tickSec) / TICKS * 100, 0, 100) + '%';
   }
-  updateVisual(gdt);
+  updateVisual(gdt, dt);
   draw();
   hudT += dt; if (hudT > 0.12) { hudT = 0; updateHUD(); syncBgm(); gateTick(); mpIdleSync(); if (S && S.players && MP.sess) { mpStatusLine(); if ((rankT += 1) % 6 === 0) renderMpRank(); } }
   requestAnimationFrame(frame);
