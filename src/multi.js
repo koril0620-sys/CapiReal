@@ -248,7 +248,7 @@ export class RoomSession {
         onSync: states => { this._sync(states); if (subscribed) done(); },
         onMsg: m => { if (!this.closed && m && typeof m === 'object' && typeof m.from === 'string' && m.from !== this.key) this.onMsg(m); },
         onStatus: (status) => {
-          if (status === 'SUBSCRIBED') { subscribed = true; }
+          if (status === 'SUBSCRIBED') { if (subscribed && this.me && !this.closed) this._track(true); subscribed = true; }   // 다시 이어졌으면 내 상태를 다시 올린다
           else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') { if (first) done(new Error('실시간 서버에 연결하지 못했다. 잠시 뒤 다시 해 보자.')); }
           this.onStatus(status);
         },

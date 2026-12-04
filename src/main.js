@@ -1649,6 +1649,8 @@ function mpIdleSync() {
    다른 사장님은 받은 상태를 그리기만 하고, 결정(가격·투자·대출·결정 창 선택 등)은 방장에게 보낸다.
    월말 결산은 다 같이: 모두 확인하거나 SETTLE_WAIT_MS가 지나면 다음 달로. 방장이 나가면 남은 사람 중 먼저 들어온 사람이 월말 백업에서 이어서 계산한다. */
 const SETTLE_WAIT_MS = 30000;
+// 실서버 점검용: 주소에 ?mpdebug가 있으면 멀티 상태를 콘솔에서 볼 수 있다
+try { if (new URLSearchParams(location.search).has('mpdebug')) window.__mp = { MP, get MPS() { return MPS; }, get S() { return S; } }; } catch (e) { /* 무시 */ }
 const MPS = { hostKey: null, tr: null, gate: null, backup: null, myOk: 0, x: {}, lastFrame: 0, lastSent: 0, spawn: [], dirty: false, room: null, fullAt: {}, needAt: 0, actId: 0, cAcc: 0, lastStepAt: 0, rankAt: 0, rank: null };
 const escHtml = t => String(t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const myFaceSrc = () => faceOf(profile ? profile.nick : '사장님', myFace());

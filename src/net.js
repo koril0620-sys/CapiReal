@@ -20,7 +20,8 @@ export async function mpTransport() {
   if (mode === 'local') return (transport = localTransport());
   if (mode !== 'supabase') return null;
   const { createClient } = await import('@supabase/supabase-js');   // 멀티플레이를 열 때만 내려받는다
-  const sb = createClient(URL_, KEY_, { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false } });
+  // worker: 탭이 가려져도 하트비트가 멈추지 않게 (가려진 탭의 타이머는 브라우저가 늦춘다 → 연결이 조용히 끊긴다)
+  const sb = createClient(URL_, KEY_, { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false }, realtime: { worker: true } });
   transport = {
     kind: 'supabase',
     join(topic, { key, onSync, onStatus, onMsg }) {
