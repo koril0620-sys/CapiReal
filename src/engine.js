@@ -1002,7 +1002,6 @@ export function interestNow() {
 export function setPolicy(key) {
   if (!POLICIES[key]) return '없는 방침이다.';
   if (S.me.policy === key) return null;
-  if (S.me.policyM === S.months.length) return '경영 방침은 한 달에 한 번만 바꿀 수 있다.';
   S.me.policy = key; S.me.policyM = S.months.length;
   S.decisions.push({ g: S.g, kind: 'policy', text: `경영 방침: ${POLICIES[key].name}` });
   news(`이번 달 경영 방침을 '${POLICIES[key].name}'(으)로 정했다. ${POLICIES[key].short}.`, 'me');
