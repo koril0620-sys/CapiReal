@@ -35,11 +35,11 @@ button:focus-visible,input:focus-visible{outline:2px solid var(--me);outline-off
 .brand{display:flex;align-items:baseline;gap:8px;margin-right:auto}
 .brand b{font-family:var(--display);font-size:24px;font-weight:400;letter-spacing:.02em;color:var(--me)}
 .brand span{color:var(--muted);font-size:12px}
-.brand{display:grid;grid-template-columns:repeat(3,auto);justify-content:start;column-gap:8px;row-gap:4px}
-/* 단축키 줄은 헤더 폭 계산에서 빠진다 (width:0) — 시계·배속 버튼이 아래로 밀리지 않게 */
-.keybar{grid-column:1/-1;width:0;min-width:100%;display:flex;flex-wrap:nowrap;gap:4px 9px;font-size:11.5px;color:var(--muted)}
+/* 단축키 줄: 헤더 맨 위 왼쪽 한 줄 */
+.keybar{flex-basis:100%;display:flex;flex-wrap:wrap;gap:4px 12px;font-size:11.5px;color:var(--muted);padding-bottom:6px;border-bottom:1px solid var(--line)}
+.keybar b{color:var(--fg);font-weight:600}
 .keybar span{white-space:nowrap}
-@media (min-width:901px){.top{align-items:flex-start}.top .clock,.top .speed{margin-top:4px}}
+.keybar kbd{font-size:10.5px;padding:0 4px;margin-right:2px}
 .keybar kbd{font-size:10.5px;padding:0 4px;margin-right:2px}
 .clock{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .clock .date{font-family:var(--display);font-size:20px}
@@ -387,8 +387,8 @@ footer{color:var(--muted);font-size:12px;max-width:1180px;margin:4px auto 0}
 <body>
 <div class="app">
   <header class="top">
-    <div class="brand"><b>캐피리얼</b><span>실시간 상점가 · 12개월</span><span class="me-chip" id="meChip" hidden><img id="meChipImg" alt="" width="18" height="18"><b id="meChipName"></b> 사장</span>
-      <div class="keybar kbd-help" aria-label="단축키"><span title="정지·재개"><kbd>Space</kbd> 정지</span><span title="1×·2×·4×"><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> 배속</span><span title="판매가 ±100원"><kbd>←</kbd><kbd>→</kbd> 가격</span><span><kbd>L</kbd> 장부</span><span title="결산 창에서 다음 달로"><kbd>Enter</kbd> 결산</span></div></div>
+    <div class="keybar kbd-help" aria-label="단축키"><b>단축키</b><span title="정지·재개"><kbd>Space</kbd> 정지</span><span title="1×·2×·4×"><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> 배속</span><span title="판매가 ±100원"><kbd>←</kbd><kbd>→</kbd> 가격</span><span><kbd>L</kbd> 장부</span><span title="결산 창에서 다음 달로"><kbd>Enter</kbd> 결산 넘기기</span></div>
+    <div class="brand"><b>캐피리얼</b><span>실시간 상점가 · 12개월</span><span class="me-chip" id="meChip" hidden><img id="meChipImg" alt="" width="18" height="18"><b id="meChipName"></b> 사장</span></div>
     <div class="clock">
       <span class="date" id="dateLabel">1월 1일차</span>
       <span class="dn day" id="dnChip">낮</span>
