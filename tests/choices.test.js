@@ -46,14 +46,19 @@ test('3+1 묶음은 판매 1번에 원가가 1.33배 든다', () => {
   assert.ok(Math.abs(during / before - 1.33) < 0.02, `${during} / ${before}`);
 });
 
-test('경영 방침은 한 달에 한 번만 바꿀 수 있고, 고정비는 영업한 날만큼 붙는다', () => {
+test('경영 방침은 달 중간에도 바꿀 수 있고, 고정비는 그 방침으로 영업한 날만큼 붙는다', () => {
   const S = fresh();
   assert.equal(E.setPolicy('growth'), null);
-  assert.match(E.setPolicy('cash'), /한 달에 한 번/);
   runDays(E.DPM);
   const row = S.months[0];
   assert.ok(Math.abs(row.fixed - (E.FIXED + E.POLICIES.growth.fixed)) < 10, String(row.fixed));
+  // 2월: 2일은 고객 확보, 3일은 현금 확보 → 추가 고정비가 날짜만큼 섞인다
+  runDays(2);
   assert.equal(E.setPolicy('cash'), null);
+  assert.equal(S.me.policy, 'cash');
+  runDays(E.DPM - 2);
+  const want = E.FIXED + E.POLICIES.growth.fixed * 2 / E.DPM + E.POLICIES.cash.fixed * 3 / E.DPM;
+  assert.ok(Math.abs(S.months[1].fixed - want) < 10, `${S.months[1].fixed} vs ${want}`);
 });
 
 test('영업시간을 달 중간에 바꾸면 고정비가 날짜만큼 나눠 붙는다', () => {

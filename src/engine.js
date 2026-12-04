@@ -219,7 +219,7 @@ export const PROMOS = {
 export const PROMO_CD = 5;
 // ⑥ 자금 조달: 은행 대출 말고도 길이 있다 (부채와 지분의 차이)
 export const FUNDS = {
-  policy: { name: '정책자금 저리 대출', amount: 15000000, rate: 0.004, desc: '소상공인 정책자금. 은행보다 이자가 싸지만 한 판에 한 번, 신용 C 이상만 받을 수 있다.' },
+  policy: { name: '정책자금 저리 대출', amount: 15000000, rate: 0.004, desc: '소상공인 정책자금. 은행보다 이자가 싸지만 한 판에 한 번, 신용 B 이상만 받을 수 있다.' },
   equity: { name: '투자 유치', stake: 0.2, desc: '투자자에게 지분 20%를 넘기고 순자산의 25%를 받는다. 갚을 필요는 없지만 마지막 기업가치의 20%는 투자자 몫이다.' },
 };
 const pick = (tbl, k, d) => tbl[k] || tbl[d];
@@ -896,7 +896,7 @@ export function endMonth() {
   if (me.profitStreak >= 3 && me.credit > 0) { me.credit--; me.profitStreak = 0; news(`흑자가 이어져 신용등급이 ${CREDIT[me.credit].g}로 올랐다.`, 'good'); }
   const prev = S.phase;
   S.phase = S.forced[mNo] != null ? S.forced[mNo] : pickPhase(prev);
-  // 경쟁사 결산: 현금이 2달 연속 음수이거나 −1,500만 아래면 폐업 → 그 자리에 더 강한 가게가 들어온다
+  // 경쟁사 결산: 현금이 2달 연속 음수이거나 −1,000만(BAL.rivalCloseLine) 아래면 폐업 → 그 자리에 더 강한 가게가 들어온다
   const snap = openRivals().map(r => ({ name: r.name, ceo: r.ceo.name, price: priceOf(r), Q: r.Q, B: r.B, share: r.lastShare ?? 0, cash: r.cash }));
   let closedNow = false;
   for (const r of openRivals()) {
@@ -1002,7 +1002,6 @@ export function interestNow() {
 export function setPolicy(key) {
   if (!POLICIES[key]) return '없는 방침이다.';
   if (S.me.policy === key) return null;
-  if (S.me.policyM === S.months.length) return '경영 방침은 한 달에 한 번만 바꿀 수 있다.';
   S.me.policy = key; S.me.policyM = S.months.length;
   S.decisions.push({ g: S.g, kind: 'policy', text: `경영 방침: ${POLICIES[key].name}` });
   news(`이번 달 경영 방침을 '${POLICIES[key].name}'(으)로 정했다. ${POLICIES[key].short}.`, 'me');

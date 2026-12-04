@@ -334,15 +334,15 @@ hooks.banner = row => {
   const pc = el('stPhase');
   pc.textContent = row.next !== row.phase ? `다음 달 경기: ${PHASES[row.phase].name} → ${PHASES[row.next].name}` : `다음 달 경기: ${PHASES[row.next].name} 유지`;
   pc.className = 'chip ph-' + row.next;
+  renderSettleTiles(row, prev);
   kv(el('stPL'), [
     ['매출', fmtM(row.rev)], ['원가(변동비)', '−' + fmtM(row.var)], ['고정비', '−' + fmtM(row.fixed)], ['이자', man(row.interest) ? '−' + fmtM(row.interest) : '0만'], ...(row.deposit ? [['예금 이자 (무차입 계약)', '+' + fmtM(row.deposit), 'pos']] : []),
-    ['영업이익', fmtS(row.op), row.op >= 0 ? 'pos' : 'neg'], ['투자·기타 지출', row.invest ? '−' + fmtM(row.invest) : '0만'],
+    ['영업이익', fmtS(row.op), (row.op >= 0 ? 'pos' : 'neg') + ' tot'], ['투자·기타 지출', row.invest ? '−' + fmtM(row.invest) : '0만'],
   ]);
   kv(el('stState'), [
-    ['월말 현금', fmtM(row.cash)], ['순자산', fmtM(row.capital), row.capital < 0 ? 'neg' : ''],
-    ['점유율', pct(row.share) + (prev ? ` (지난달 ${pct(prev.share)})` : '') + (row.n > 2.05 ? ` · 공정 몫 ${pct(1 / row.n)}` : '')],
+    ['월말 현금', fmtM(row.cash)], ['빚 (대출+긴급)', fmtM(row.debt), row.debt > 0 ? '' : 'pos'],
     ['거리의 가게', `${Math.round(row.n)}곳 · 경쟁 ${row.tier}단계`],
-    ['파산선까지 여유', fmtM(row.margin) + (prev ? ` (지난달 ${fmtM(prev.margin)})` : ''), row.margin < 10000000 ? 'neg' : row.margin < 25000000 ? '' : 'pos'],
+    ['공정 몫', pct(1 / row.n)],
     ['신용등급', CREDIT[S.me.credit].g],
   ]);
   kv(el('stCust'), [
@@ -359,13 +359,30 @@ hooks.banner = row => {
   for (const it of S.log.filter(x => x.g >= from && x.g <= to).reverse()) { const d = document.createElement('div'); d.className = 'k-' + it.kind; const a = document.createElement('span'); a.textContent = dateLabel(Math.min(it.g, to - 1)); const b = document.createElement('span'); b.textContent = it.text; d.append(a, b); log.append(d); }
   if (!log.children.length) log.textContent = '특별한 일이 없었다.';
   S.settleOpen = row.m;   // 결산 창이 열린 채 새로고침해도 이어하기에서 다시 띄운다
-  lastSettleRow = row; resetAi('stAiBtn', 'stAi', '✨ 조언자에게 AI 조언 듣기');
   renderPolicy();
   pauses.add('settle');
   el('settleModal').hidden = false;
   el('stOk').focus({ preventScroll: true });
   gate = null; mpProgress(true);   // 멀티플레이: 이 달 말에 닿았다고 알린다
 };
+// 결산 맨 위 큰 숫자 4개: 영업이익 · 순자산 · 파산선까지 여유 · 점유율 (지난달과 비교)
+function renderSettleTiles(row, prev) {
+  const diff = (a, b, f) => { if (b == null) return '첫 달'; const d = a - b; return `지난달보다 ${d >= 0 ? '+' : '−'}${f(Math.abs(d))}`; };
+  const tiles = [
+    ['영업이익', fmtS(row.op), row.op >= 0 ? 'good' : 'bad', diff(row.op, prev && prev.op, fmtM)],
+    ['순자산 (현금 − 빚)', fmtM(row.capital), row.capital < 0 ? 'bad' : '', diff(row.capital, prev && prev.capital, fmtM)],
+    ['파산선까지 여유', fmtM(row.margin), row.margin < 10000000 ? 'bad' : row.margin < 25000000 ? 'warn' : 'good', `파산선 ${fmtM(bankruptLine())}`],
+    ['점유율', pct(row.share), row.share >= 1 / row.n ? 'good' : 'warn', diff(Math.round(row.share * 100), prev && Math.round(prev.share * 100), v => v + '%p') + ` · 공정 몫 ${pct(1 / row.n)}`],
+  ];
+  const box = el('stTiles'); box.innerHTML = '';
+  for (const [lb, v, cls, sub] of tiles) {
+    const t = document.createElement('div'); t.className = 'st-tile ' + cls;
+    const a = document.createElement('span'); a.className = 'lb'; a.textContent = lb;
+    const b = document.createElement('span'); b.className = 'v'; b.textContent = v;
+    const c = document.createElement('span'); c.className = 'sub'; c.textContent = sub;
+    t.append(a, b, c); box.append(t);
+  }
+}
 // 손님 유형표: 유형 · 거리 비중 · 내 점유율(막대) · 숫자
 function renderSegs(box, mix, share, prevShare) {
   let h = '<span class="h">유형</span><span class="h"></span><span class="h">거리 비중</span><span class="h">내 점유율</span>';
@@ -662,6 +679,28 @@ function renderLedger() {
   for (const it of [...S.log].reverse()) { const d = document.createElement('div'); d.className = 'k-' + it.kind; const a = document.createElement('span'); a.textContent = dateLabel(it.g); const b = document.createElement('span'); b.textContent = it.text; d.append(a, b); log.append(d); }
 }
 
+/* ---------- 누를 수 없는 버튼의 이유 말풍선 ----------
+   비활성 버튼은 마우스 이벤트를 받지 않는 브라우저가 있어, 마우스가 움직일 때 :hover 상태로 찾는다.
+   말풍선은 body에 붙여서 카드 경계·겹침에 가리지 않게 한다. */
+(() => {
+  const tip = document.createElement('div'); tip.id = 'whyTip'; tip.hidden = true; tip.setAttribute('role', 'tooltip'); document.body.append(tip);
+  let raf = 0;
+  document.addEventListener('mousemove', () => {
+    if (raf) return;
+    raf = requestAnimationFrame(() => {
+      raf = 0;
+      const t = [...document.querySelectorAll('[data-why]:hover')].pop();
+      if (!t || !t.dataset.why) { tip.hidden = true; return; }
+      tip.textContent = t.dataset.why; tip.hidden = false;
+      const r = t.getBoundingClientRect(), w = tip.offsetWidth, h = tip.offsetHeight;
+      const x = Math.min(Math.max(8, r.left + r.width / 2 - w / 2), innerWidth - w - 8);
+      const y = r.top - h - 6 >= 8 ? r.top - h - 6 : r.bottom + 6;
+      tip.style.left = x + 'px'; tip.style.top = y + 'px';
+    });
+  }, { passive: true });
+  for (const ev of ['scroll', 'mousedown', 'keydown']) addEventListener(ev, () => { tip.hidden = true; }, { passive: true, capture: true });
+})();
+
 /* ---------- AI 조언 (서버 /api/advisor) ----------
    AI가 들어가는 자리: month(월말 결산) · final(결과 화면) · event(결정 이벤트 창) · live(진행 중 조언자 카드).
    키·모델·공급자는 서버 환경변수로만 정한다 (README 'AI 조언 설정'). 키가 없으면 각 자리에 기본 브리핑이 나온다. */
@@ -674,8 +713,9 @@ async function checkAi() {
   } catch (e) { Object.assign(AI, { ready: false, reason: 'NO_SERVER' }); }
   el('aiStatus').textContent = AI.ready ? `AI 조언 연결됨 (${AI.model}) · 10분에 12번까지` : 'AI 조언 아직 연결 안 됨 · 버튼을 누르면 기본 브리핑이 나온다';
 }
-checkAi();
+// 게임을 시작할 때는 AI에 연결하지 않는다. 조언 버튼을 처음 누를 때 한 번만 확인한다.
 async function askAdvisor(kind, data) {
+  if (AI.ready === null) await checkAi();
   if (AI.ready === false) throw new Error(AI.reason || 'NO_KEY');   // 연결 안 된 걸 이미 알면 서버를 부르지 않는다
   const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), 25000);
   try {
@@ -751,8 +791,6 @@ function wireAi(btnId, boxId, getPayload, kind, fallback) {
     }
   });
 }
-let lastSettleRow = null;
-wireAi('stAiBtn', 'stAi', () => monthPayload(lastSettleRow), 'month', () => `${lastSettleRow.m}월 영업이익 ${fmtS(lastSettleRow.op)}, 점유율 ${pct(lastSettleRow.share)}. 장부에서 지난달과 나란히 비교해 보자.`);
 wireAi('rpAiBtn', 'rpAi', () => finalPayload(evaluate()), 'final', () => el('rpBrief').textContent);
 wireAi('evAiBtn', 'evAi', eventPayload, 'event', () => `선택지마다 지금 드는 돈과 운에 맡기는 부분이 다르다. 현금 ${fmtM(S.me.cash)}, 파산선까지 ${fmtM(S.me.cash - S.me.debt - S.me.emerg - bankruptLine())}을 놓고 생각해 보자.`);
 wireAi('liveAiBtn', 'liveAi', livePayload, 'live', () => { const pm = projectedMonth(); return `이번 달 예상 영업이익 ${fmtS(pm.opEst)}, 오늘 점유율 ${pct(S.lastShare ?? 0.5)}. 경쟁사 가격과 내 원가를 나란히 보자.`; });
@@ -936,8 +974,9 @@ renderAlloc();
     add('목표: ' + v.goal);
     for (const x of v.perks || []) add('＋ ' + x, 'ct-perk');
     for (const x of v.limits || []) add('－ ' + x, 'ct-limit');
-    if (v.fail) { add('실패: ' + v.fail); add('보상: 성공하면 최종 등급 +1'); }
-    if (v.concept) add('경제 개념: ' + v.concept, 'ct-concept');
+    // 실패 조건은 마우스를 올리면 보인다 (시작 화면을 한 화면에 담으려고 카드에는 한 줄로 줄인다)
+    if (v.fail) b.title = `실패: ${v.fail}\n보상: 성공하면 최종 등급 +1`;
+    if (v.concept) add(`성공 시 등급 +1 · 경제 개념: ${v.concept}`, 'ct-concept');
     b.append(t, lines);
     b.addEventListener('click', () => { pick.contract = k; box.querySelectorAll('.opt').forEach(o => o.setAttribute('aria-pressed', String(o === b))); });
     box.append(b);
