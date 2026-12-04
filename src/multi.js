@@ -10,7 +10,7 @@ export const codeOk = c => typeof c === 'string' && /^[A-Z0-9]{6}$/.test(c);
 export const ROOM_TOPIC = code => `capireal-room-${code}`;
 export const LOBBY_TOPIC = 'capireal-lobby';
 export const MP_MIN = 2;
-export const MP_MAX = 6;
+export const MP_MAX = 4;   // 한 거리 가게는 5곳까지 (플레이어 4 + 뉴웨이브)
 export const GATE_WAIT_MS = 60000;      // 월말에 다른 사장님을 이만큼 기다리면 혼자 넘어갈 수 있다
 export const JOIN_TIMEOUT_MS = 6000;
 export const HOST_GRACE_MS = 5000;     // 방장이 안 보여도 이만큼은 기다린다 (연결 흔들림)
@@ -151,6 +151,7 @@ export function cleanPlayer(key, p) {
     price: (() => { const v = Math.round(num(p.price, 0)); return v >= 1000 && v <= 100000 ? v : null; })(),   // 지금 판매가 (가격 비교 입소문)
     idle: p.idle === 'pause' || p.idle === 'away' ? p.idle : null,   // 정지 중 · 자리 비움(탭 숨김)
     st: Math.max(0, Math.min(12, Math.floor(num(p.st)))) || null,   // 이 달 결산 창을 보는 중
+    ok: Math.max(0, Math.min(12, Math.floor(num(p.ok)))),   // 공유 시장: 몇 월 결산까지 확인했나 (방장이 모두 확인하면 다음 달로)
   };
   if (out.host) out.room = cleanRoom(p.room);
   return out;
@@ -225,8 +226,8 @@ export function rankSpread(rows) {
 /* ---------- 방 세션 ----------
    transport.join(topic, { key, onSync(states), onStatus(status) }) → { track(payload), untrack(), leave() } */
 export class RoomSession {
-  constructor({ transport, key, onChange = () => {}, onStart = () => {}, onClosed = () => {}, onStatus = () => {}, onSay = () => {}, hostGraceMs = HOST_GRACE_MS }) {
-    Object.assign(this, { transport, key, onChange, onStart, onClosed, onStatus, onSay, hostGraceMs });
+  constructor({ transport, key, onChange = () => {}, onStart = () => {}, onClosed = () => {}, onStatus = () => {}, onSay = () => {}, onMsg = () => {}, onHostGone = () => {}, hostGraceMs = HOST_GRACE_MS }) {
+    Object.assign(this, { transport, key, onChange, onStart, onClosed, onStatus, onSay, onMsg, onHostGone, hostGraceMs });
     this.saySeen = {}; this.sayAt = 0; this.sayN = 0;
     this.ch = null; this.lobby = null; this.code = null; this.me = null; this.states = {}; this.known = {};
     this.started = false; this.closed = false; this.lastTrack = 0; this.trackTimer = null; this.hostGoneTimer = null; this.lobbyN = 0;
@@ -245,6 +246,7 @@ export class RoomSession {
       this.ch = this.transport.join(ROOM_TOPIC(code), {
         key: this.key,
         onSync: states => { this._sync(states); if (subscribed) done(); },
+        onMsg: m => { if (!this.closed && m && typeof m === 'object' && typeof m.from === 'string' && m.from !== this.key) this.onMsg(m); },
         onStatus: (status) => {
           if (status === 'SUBSCRIBED') { subscribed = true; }
           else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') { if (first) done(new Error('실시간 서버에 연결하지 못했다. 잠시 뒤 다시 해 보자.')); }
@@ -304,6 +306,17 @@ export class RoomSession {
     this._track(true);
     return true;
   }
+  // 공유 시장 메시지 (방장 ↔ 사장님). 보낸 사람 key를 붙인다
+  send(m) {
+    if (!this.ch || this.closed || !this.ch.send) return;
+    Promise.resolve(this.ch.send({ ...m, from: this.key })).catch(() => {});
+  }
+  // 방장이 나가 버린 진행 중인 판: 남은 사람 중 가장 먼저 들어온 사람이 방장을 이어받는다
+  promote(room) {
+    if (!this.me || this.closed) return;
+    this.me = { ...this.me, host: true, room: { ...cleanRoom(room), phase: 'play' } };
+    this._track(true);
+  }
   sayWait(now = Date.now()) { return Math.max(0, TAUNT_GAP_MS - (now - this.sayAt)); }
   // 방장: 시작. 랜덤 시장이면 여기서 번호를 정해 모두에게 같은 번호가 간다
   start(seed) {
@@ -353,6 +366,12 @@ export class RoomSession {
       if (this.started || this.known[k].phase !== 'wait') this.known[k] = { ...this.known[k], gone: true };
       else delete this.known[k];
     }
+    // 게임 중 방장이 안 보이면 잠깐 기다렸다가 알린다 (공유 시장: 다음 방장이 이어서 계산)
+    if (this.me && this.started) {
+      if (!v.host) {
+        if (!this.hostGoneTimer) this.hostGoneTimer = setTimeout(() => { this.hostGoneTimer = null; const w = roomView(this.states, this.key); if (!this.closed && !w.host) this.onHostGone(w); }, this.hostGraceMs);
+      } else if (this.hostGoneTimer) { clearTimeout(this.hostGoneTimer); this.hostGoneTimer = null; }
+    }
     if (this.me && !this.started) {
       // 방장이 안 보이면 잠깐(연결이 흔들렸을 수 있다) 기다렸다가 닫는다
       if (!this.isHost && !v.host) {
@@ -376,7 +395,7 @@ export function watchLobby(transport, key, onRooms) {
 export function localTransport({ ttl = 7000, beat = 2000 } = {}) {
   return {
     kind: 'local',
-    join(topic, { key, onSync, onStatus }) {
+    join(topic, { key, onSync, onStatus, onMsg }) {
       const bc = new BroadcastChannel('capireal-local:' + topic);
       const peers = new Map(); let mine = null, closed = false;
       const emit = () => { if (closed) return; const out = {}; for (const [k, v] of peers) out[k] = v.p; if (mine) out[key] = mine; onSync(out); };
@@ -386,6 +405,7 @@ export function localTransport({ ttl = 7000, beat = 2000 } = {}) {
         if (m.t === 'state') { peers.set(m.key, { p: m.p, at: Date.now() }); emit(); }
         else if (m.t === 'leave') { if (peers.delete(m.key)) emit(); }
         else if (m.t === 'hello' && mine) send({ t: 'state', key, p: mine });
+        else if (m.t === 'msg' && onMsg) onMsg(m.m);
       };
       const timer = setInterval(() => {
         if (mine) send({ t: 'state', key, p: mine });
@@ -400,6 +420,7 @@ export function localTransport({ ttl = 7000, beat = 2000 } = {}) {
       return {
         track: async p => { mine = JSON.parse(JSON.stringify(p)); send({ t: 'state', key, p: mine }); emit(); },
         untrack: async () => { mine = null; send({ t: 'leave', key }); emit(); },
+        send: async m => { send({ t: 'msg', key, m: JSON.parse(JSON.stringify(m)) }); },
         leave: async () => { if (closed) return; if (mine) send({ t: 'leave', key }); closed = true; clearInterval(timer); clearTimeout(t0); bc.close(); },
       };
     },

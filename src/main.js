@@ -2,9 +2,10 @@
 import {
   ADVISORS, BAL, ALLOC_B, ALLOC_Q, BANKRUPT_LINE, BASE, BASKET, CEO, CONTRACTS, CONV, CONV_BASE, CREDIT, D, DIFF, DPM, EMERG_LIMIT, EMERG_RATE, ENTRANTS, ENTRANT_IMG, ESC, FIXED, INV, MAIN_COLORS, MAX_RIVALS, MONTHS, PEVENTS, PHASES, RANDOM_EVENT_KEYS, REF, RIVAL_CEO, S, SAVE_KEY, SAVE_VER, SEC_DAY, SEGS, SEG_MIX, SHOCKS, TICKS, TRAFFIC, TRANS, UPC, addEffect, attract, avg, bankruptLine, bankruptRival, blankMon, borrow, canPay, clamp, companyValue, constructEntrant, contractAlive, contractMilestones, contractSegMod, creditLimit, dateLabel, dateOf, decideOne, effMul, effSum, endDay, endGame, endMonth, engineTick, evaluate, fixedCost, fmtM, fmtS, fmtWon, hasC, hooks, iga, inRecession, invCost, invDelay, invest, isPaused, josa, leadRival, locked, man, marketSize, mkEntrant, mkRival, newGame, news, openCount, openEntrant, openRivals, pauses, pct, pickPhase, priceOf, projectedMonth, rand, rand2, rand3, rand4, rand5, relShare, repay, resolveEvent, restore, rivalById, rivalDecide, rivalPrice, rivalSay, runScheduled, scheduleExtraEvents, segMix, segProbs, setPrice, setS, shownPrice, simulate, snapshot, startAttack, unitCost, worsenCredit,
 } from './engine.js';
-import { FACE_N, GATE_WAIT_MS, RoomSession, rankSpread, rumor, TAUNTS, TAUNT_EMOTES, TAUNT_SHOW_MS, cleanFace, faceFromNick, makeCode, startCheck, tauntChoices, tauntText, waitingFor, watchLobby } from './multi.js';
+import { FACE_N, GATE_WAIT_MS, RoomSession, rankRows, rankSpread, rumor, TAUNTS, TAUNT_EMOTES, TAUNT_SHOW_MS, cleanFace, faceFromNick, makeCode, startCheck, tauntChoices, tauntText, waitingFor, watchLobby } from './multi.js';
 import { mpKey, mpMode, mpTransport, useMpKey } from './net.js';
-import { myPrice, myCostMul, choicesReview } from './engine.js';
+import { myPrice, myCostMul, choicesReview, mpNewGame, act as mpAct, alive, pv, mpRetire, mpTakeOver } from './engine.js';
+import { makeTracker, makeFrame, makeFull, clientFromFull, applyFrame, publicRows, settleWaiting } from './mpsync.js';
 import { initChoices, renderChoices, renderPolicy, renderReview, choicesState } from './choices.js';
 
 const $ = s => document.querySelector(s);
@@ -60,7 +61,7 @@ const ME = { x: 22, w: 146, door: 95 }, RV = { x: 216, w: 146, door: 289 };
 /* 거리 배치: 가게 2곳은 원래 배치 그대로, 3~4곳이면 폭을 나눠 나란히 선다 */
 const LAYOUTS = {};
 function streetLayout() {
-  const n = S ? 1 + S.rivals.length : 2;
+  const n = S ? 1 + others().length + S.rivals.length : 2;
   if (LAYOUTS[n]) return LAYOUTS[n];
   let L;
   if (n <= 2) L = { me: { ...ME, wins: [ME.x + 10, ME.x + ME.w - 52], wide: true }, rv: [{ ...RV, wins: [RV.x + 10, RV.x + RV.w - 52], wide: true }], lamps: [8, 192, 376] };
@@ -80,12 +81,21 @@ const skyline = [];
 const VIS = { cust: [], queue: [], pops: [], rain: [], t: 0 };
 
 // 엔진이 고른 손님 무리가 그대로 거리에 나온다 (1명 = 손님 S.groupSize명). 옷 색 = 손님 유형
-hooks.spawn = (list) => {
+hooks.spawn = (list, fromHost) => {
+  if (S && S.players && !S.client && !fromHost) MPS.spawn.push(...list);   // 공유 시장 방장: 다음 전송에 실어 보낸다
   const tickSec = SEC_DAY / TICKS;
   for (const g of list) VIS.queue.push({ delay: Math.random() * tickSec, target: g.t, buy: g.buy, seg: g.seg });
 };
 
-const storeColor = t => t === 'me' ? '#f0b44c' : (S && S.rivals[t] && S.rivals[t].colors ? S.rivals[t].colors.sign : '#a495ff');
+// 공유 시장: 거리에 다른 플레이어 가게가 내 가게 오른쪽, 경쟁사보다 앞에 선다
+const P_COLORS = [
+  { wall: '#2f5d5a', wallLine: 'rgba(0,0,0,.12)', trim: '#1d3b39', sign: '#6fd3c4', signText: '#0f2a27', glass: '#bff3ea' },
+  { wall: '#6a3653', wallLine: 'rgba(0,0,0,.12)', trim: '#43213a', sign: '#f29ac4', signText: '#3a0f27', glass: '#ffd3e8' },
+  { wall: '#4d5a2c', wallLine: 'rgba(0,0,0,.12)', trim: '#30391b', sign: '#b8d86a', signText: '#22300a', glass: '#e6f5be' },
+];
+const others = () => (S && S.players ? S.order.filter(k => k !== S.cur) : []);
+const pColor = k => P_COLORS[Math.max(0, S.order.indexOf(k)) % P_COLORS.length];
+const storeColor = t => t === 'me' ? '#f0b44c' : typeof t === 'string' && t.startsWith('p:') ? (S && S.players && S.players[t.slice(2)] ? pColor(t.slice(2)).sign : '#6fd3c4') : (S && S.rivals[t] && S.rivals[t].colors ? S.rivals[t].colors.sign : '#a495ff');
 function updateVisual(gdt) {
   VIS.t += gdt;
   for (const q of VIS.queue) q.delay -= gdt;
@@ -101,7 +111,8 @@ function updateVisual(gdt) {
     if (c.state === 'walk' || c.state === 'leave') {
       c.x += c.dir * c.sp * gdt; c.ph += gdt * 10;
       if (c.state === 'walk') {
-        const door = c.target === 'me' ? L.me.door : typeof c.target === 'number' && S && S.rivals[c.target] && S.rivals[c.target].state === 'open' && L.rv[c.target] ? L.rv[c.target].door : null;
+        const no = others().length, pi = typeof c.target === 'string' && c.target.startsWith('p:') ? others().indexOf(c.target.slice(2)) : -1;
+        const door = c.target === 'me' ? L.me.door : pi >= 0 && L.rv[pi] ? L.rv[pi].door : typeof c.target === 'number' && S && S.rivals[c.target] && S.rivals[c.target].state === 'open' && L.rv[no + c.target] ? L.rv[no + c.target].door : null;
         if (door != null && Math.abs(c.x - door) < 3) { c.state = 'enter'; c.x = door + (Math.random() * 8 - 4); }
       }
       if (c.x < -10 || c.x > W + 10) c.dead = true;
@@ -158,6 +169,14 @@ function scaffold(st, label) {
   for (let yy = 56; yy <= 120; yy += 16) { ctx.beginPath(); ctx.moveTo(x + 4, yy + .5); ctx.lineTo(x + w - 4, yy + .5); ctx.stroke(); }
   px(x + w / 2 - 22, 44, 44, 10, '#e2c04a'); text(label, x + w / 2, 49.3, "600 7.5px 'IBM Plex Sans KR', sans-serif", '#1b1f2a');
 }
+// 간판 글자: 좁은 가게면 글자를 줄인다. 플레이어 가게는 왼쪽에 사장님 얼굴
+function signName(st, o) {
+  const { x, w } = st, face = o.face ? imgOf(o.face) : null, fw = face ? 14 : 0;
+  let size = 15; ctx.font = `${size}px 'Do Hyeon', sans-serif`;
+  while (size > 9 && ctx.measureText(o.name).width > w - 22 - fw) { size--; ctx.font = `${size}px 'Do Hyeon', sans-serif`; }
+  text(o.name, x + w / 2 + fw / 2, 69.5, `${size}px 'Do Hyeon', sans-serif`, o.signText);
+  if (face && face.complete && face.naturalWidth) { ctx.imageSmoothingEnabled = false; ctx.drawImage(face, x + 10, 62, 14, 14); }
+}
 function drawStore(st, o) {
   const { x, w, door } = st;
   px(x - 2, 52, w + 4, 4, o.trim);
@@ -165,7 +184,7 @@ function drawStore(st, o) {
   for (let yy = 60; yy < 132; yy += 8) px(x, yy, w, 1, o.wallLine);
   px(x + 8, 60, w - 16, 18, o.sign);
   px(x + 8, 77, w - 16, 1, 'rgba(0,0,0,.25)');
-  text(o.name, x + w / 2, 69.5, "15px 'Do Hyeon', sans-serif", o.signText);
+  signName(st, o);
   st.wins.forEach(wx => { px(wx, 86, 42, 28, '#1a1f2b'); px(wx - 2, 114, 46, 3, o.trim); });
   px(door - 11, 98, 22, 34, '#1a1f2b'); px(door - 13, 94, 26, 4, o.trim);
   ctx.globalAlpha = clamp(0.35 + o.share * 0.9, 0.25, 1); panes(st, o); ctx.globalAlpha = 1;
@@ -197,7 +216,7 @@ function glowStore(st, o, a) {
   if (a > 0.02) {
     ctx.globalAlpha = a;
     px(x + 8, 60, w - 16, 18, o.sign);
-    text(o.name, x + w / 2, 69.5, "15px 'Do Hyeon', sans-serif", o.signText);
+    signName(st, o);
     ctx.globalAlpha = a * clamp(0.45 + o.share * 0.8, 0.3, 1); panes(st, o);
     ctx.globalAlpha = a * 0.16 * clamp(0.4 + o.share, 0.3, 1.2); px(x + 6, 132, w - 12, 12, o.glass);
     ctx.globalAlpha = a; priceTag(st, o);
@@ -212,7 +231,7 @@ function glowStore(st, o, a) {
 
 function drawBubble(say) {
   const L = streetLayout(), idx = S.rivals.findIndex(r => r && r.id === say.who);
-  const st = L.rv[idx >= 0 ? idx : 0], rv = idx >= 0 ? S.rivals[idx] : rivalById(say.who);
+  const st = L.rv[others().length + (idx >= 0 ? idx : 0)], rv = idx >= 0 ? S.rivals[idx] : rivalById(say.who);
   if (!st || !rv) return;
   const bw = st.wide ? st.w - 4 : 150, bx = clamp(st.x + st.w / 2 - bw / 2, 2, W - bw - 2), by = 1, pad = 3, av = 18, tail = st.x + st.w / 2;
   ctx.font = "600 7.5px 'IBM Plex Sans KR', sans-serif";
@@ -263,7 +282,7 @@ function draw() {
   }
   const me = S ? S.me : { price: 12000 }, share = S ? (S.lastShare ?? 0.5) : 0.5;
   const pend = S ? S.pending : [], L = streetLayout(), nOpen = S ? openCount() : 2;
-  const oMe = { name: '캐피상회', wall: '#6e4b33', wallLine: 'rgba(0,0,0,.12)', trim: '#3d2a1c', sign: '#f0b44c', signText: '#2a1b08', signDark: '#2a1b08', glass: '#ffd98a', share: relShare(share, nOpen),
+  const oMe = { name: S && S.players ? (profile ? profile.nick : '내 가게') : '캐피상회', face: S && S.players ? myFaceSrc() : null, wall: '#6e4b33', wallLine: 'rgba(0,0,0,.12)', trim: '#3d2a1c', sign: '#f0b44c', signText: '#2a1b08', signDark: '#2a1b08', glass: '#ffd98a', share: relShare(share, nOpen),
     price: fmtWon(me.price), tagSide: 'right', scaffold: pend.some(p => p.who === 'me' && (p.kind === 'q' || p.kind === 'cost' || p.kind === 'remodel')), billboard: pend.some(p => p.who === 'me' && p.kind === 'mkt') };
   const rivalsNow = S ? S.rivals : [null];
   const oRvs = rivalsNow.map(rv => {
@@ -274,6 +293,13 @@ function draw() {
       price: fmtWon(shownPrice(rv)) + (D().infoDelay ? '*' : ''), tagSide: 'left', scaffold: pend.some(p => p.who === rv.id && p.kind === 'q'), billboard: pend.some(p => p.who === rv.id && p.kind === 'mkt'),
       discount: rv.attackLeft > 0 ? `${rv.label} · ${rv.attackLeft}일 남음` : null, discountShort: rv.attackLeft > 0 ? `할인${pct30}% · ${rv.attackLeft}일` : null };
   });
+  // 공유 시장: 다른 사장님 가게 (장부는 안 보이고 가격·점유율만)
+  const oPs = others().map(k => {
+    const P = S.players[k], c = pColor(k);
+    if (P.ended) return { state: 'closed', name: P.nick };
+    return { ...c, name: P.nick, face: faceOf(P.nick, P.face), signDark: c.signText, share: relShare(P.lastShare ?? 1 / nOpen, nOpen), state: 'open', price: fmtWon(P.me.price), tagSide: 'left' };
+  });
+  oRvs.unshift(...oPs);
   drawStore(L.me, oMe);
   oRvs.forEach((o, i) => { const st = L.rv[i]; if (!st) return; if (o.state === 'open') drawStore(st, o); else drawShut(st, o); });
   for (const lx of L.lamps) { px(lx - 1, 92, 2, 40, '#59607a'); px(lx - 5, 88, 10, 5, '#59607a'); px(lx - 4, 93, 8, 2, '#8d8a7a'); }
@@ -370,6 +396,7 @@ hooks.banner = row => {
   pauses.add('settle');
   el('settleModal').hidden = false;
   el('stOk').focus({ preventScroll: true });
+  if (S.players && S.ended) { el('stOk').textContent = '확인'; }
   gate = null; mpProgress(true); mpSave();   // 멀티플레이: 이 달 말에 닿았다고 알린다
 };
 // 손님 유형표: 유형 · 거리 비중 · 내 점유율(막대) · 숫자
@@ -409,7 +436,7 @@ window.addEventListener('pagehide', () => { autosave(); mpSave(); });
 document.addEventListener('visibilitychange', () => { if (document.hidden) autosave(); });
 
 const el = id => document.getElementById(id);
-let hudT = 0;
+let hudT = 0, rankT = 0;
 function updateHUD() {
   if (!S) return;
   const me = S.me, d = D();
@@ -448,6 +475,7 @@ function updateHUD() {
   // 경쟁사 비교표: 내 가게 + 거리의 경쟁사들
   const n = openCount(), vs = el('vsTable');
   const cols = [{ name: '내 가게', color: 'var(--me)', p: me.price.toLocaleString('ko-KR'), q: me.Q.toFixed(1), b: Math.round(me.B), sh: pct(S.lastShare ?? 0.5) }]
+    .concat(others().map(k => { const P = S.players[k]; return P.ended ? { name: escHtml(P.nick), color: 'var(--muted)', p: P.ended === 'bankrupt' ? '파산' : '문 닫음', q: '-', b: '-', sh: '-' } : { name: escHtml(P.nick), color: pColor(k).sign, p: P.me.price.toLocaleString('ko-KR'), q: (+P.me.Q).toFixed(1), b: Math.round(P.me.B), sh: pct(P.lastShare ?? 1 / n) }; }))
     .concat(S.rivals.map(r => r.state === 'open'
       ? { name: r.name, color: r.colors.sign, p: shownPrice(r).toLocaleString('ko-KR') + (d.infoDelay ? '*' : ''), q: r.Q.toFixed(1), b: Math.round(r.B), sh: pct(r.lastShare ?? 1 / n) }
       : { name: r.name, color: 'var(--muted)', p: r.state === 'closed' ? '폐업' : '준비 중', q: '-', b: '-', sh: '-' }));
@@ -513,6 +541,7 @@ function updateHUD() {
   veil.hidden = !(pauses.has('user') || pauses.has('hidden')) || S.ended;
   el('veilNote').textContent = d.pauseDecide ? 'Space 또는 정지 버튼으로 재개 · 정지 중에도 결정할 수 있다' : 'Space 또는 정지 버튼으로 재개 · 이 난도에서는 정지 중 열람만 가능';
   el('btnPause').textContent = pauses.has('user') ? '재개' : '정지';
+  el('btnPause').disabled = !!S.players; el('mhPause').disabled = !!S.players;   // 공유 시장은 정지가 없다
 }
 
 function advisorInfo() {
@@ -587,7 +616,7 @@ function renderContract(box, compact) {
 }
 
 /* ---------- 조작 ---------- */
-function act(fn) { if (!S || S.ended) return; if (locked()) return toast('이 난도에서는 정지 중에 결정할 수 없다.'); const err = fn(); if (err) toast(err); updateHUD(); }
+function act(fn) { if (!S || S.ended) return; if (S.client && !MPS.hostKey) return toast('방장과 연결되는 중이다.'); if (locked()) return toast('이 난도에서는 정지 중에 결정할 수 없다.'); const err = fn(); if (err) toast(err); updateHUD(); }
 el('price').addEventListener('input', e => act(() => setPrice(+e.target.value, false)));
 el('price').addEventListener('change', e => act(() => setPrice(+e.target.value, true)));
 document.querySelectorAll('[data-dp]').forEach(b => b.addEventListener('click', () => act(() => setPrice(S.me.price + +b.dataset.dp, true))));
@@ -614,12 +643,13 @@ el('btnLoan').addEventListener('click', () => {
 });
 el('btnRepay').addEventListener('click', () => act(repay));
 initChoices({ el, act, toast, updateHUD });
-function togglePause() { if (!S || S.ended) return; if (pauses.has('user') || pauses.has('hidden')) { pauses.delete('user'); pauses.delete('hidden'); } else pauses.add('user'); updateHUD(); }
+function togglePause() { if (!S || S.ended) return; if (S.players) return toast('같은 거리에서는 시간이 모두에게 같이 흐른다. 정지할 수 없다.'); if (pauses.has('user') || pauses.has('hidden')) { pauses.delete('user'); pauses.delete('hidden'); } else pauses.add('user'); updateHUD(); }
 el('btnPause').addEventListener('click', togglePause);
 el('mhPause').addEventListener('click', togglePause);
 // 멀티플레이 방 배속: 방장이 정했으면 모두 그 배속 (그 난도에 없는 배속이면 그 아래에서 가장 빠른 것)
 function mpFixedSpeed() {
-  if (!S || !S.cfg.mp || !S.cfg.mp.speed || S.ended) return 0;
+  if (S && S.client) return MPS.x.speed || 1;   // 공유 시장 사장님: 방장 배속
+  if (!S || !S.cfg.mp || !S.cfg.mp.speed || (S.ended && !S.players)) return 0;
   const ok = D().speeds.filter(v => v <= S.cfg.mp.speed);
   return ok.length ? Math.max(...ok) : 1;
 }
@@ -629,10 +659,11 @@ function syncSpeed() {
   if (fixed) speed = fixed;
   if (!allowed.includes(speed)) speed = 1;
   if (S && !S.ended) S.uiSpeed = speed;
+  if (S && S.players && !S.client) MPS.dirty = true;
   document.querySelectorAll('[data-speed]').forEach(b => { const v = +b.dataset.speed; b.disabled = !allowed.includes(v); b.setAttribute('aria-pressed', String(v === speed)); });
 }
 document.querySelectorAll('[data-speed]').forEach(b => b.addEventListener('click', () => { speed = +b.dataset.speed; syncSpeed(); }));
-document.addEventListener('visibilitychange', () => { if (document.hidden && S && !S.ended && !pauses.has('start')) { pauses.add('hidden'); updateHUD(); } });
+document.addEventListener('visibilitychange', () => { if (document.hidden && S && !S.ended && !S.players && !pauses.has('start')) { pauses.add('hidden'); updateHUD(); } });
 document.addEventListener('keydown', e => {
   if (e.target.tagName === 'INPUT' && e.target.type !== 'range') return;
   if (!el('startScreen').hidden || !el('guide').hidden || frontOpen()) return;
@@ -838,7 +869,7 @@ function renderEdge(r) {
   head.innerHTML = `<span>기준 가게보다</span><b class="num ${cls(r.edge)}">${fmtS(r.edge)}</b>`;
   const grid = document.createElement('div'); grid.className = 'kv';
   kv(grid, [
-    ['기준 가게 · 같은 시장에서 12,000원 그대로, 아무것도 안 함', `기업가치 ${fmtM(baseValue)}`],
+    [S.players ? '기준 · 같은 거리에서 모두가 12,000원 그대로 아무것도 안 했을 때 내 가게' : '기준 가게 · 같은 시장에서 12,000원 그대로, 아무것도 안 함', `기업가치 ${fmtM(baseValue)}`],
     ['내 가게', `기업가치 ${fmtM(r.value)}`, cls(r.value - baseValue)],
     ['기업가치 = 순자산 + 오른 브랜드 + 투자의 남은 가치 + 점유율 우위', `내 순자산 ${fmtM(r.capital)}`],
     ...(r.investorCut ? [['투자자 몫 (지분 ' + Math.round(S.me.equity * 100) + '%) · 내 이익에서 뺀다', '−' + fmtM(r.investorCut), 'neg']] : []),
@@ -1111,6 +1142,8 @@ function newSession(t) {
     onClosed: msg => { MP.sess = null; MP.view = null; toast(msg); if (!el('roomScreen').hidden) { showFront('lobbyScreen'); renderLobby(); } },
     onStatus: st => { if ((st === 'CHANNEL_ERROR' || st === 'TIMED_OUT') && MP.sess && MP.sess.me) toast('실시간 연결이 흔들린다. 다시 잇는 중…'); },
     onSay: m => tauntHeard(m),
+    onMsg: m => mpOnMsg(m),
+    onHostGone: v => mpHostGone(v),
   });
 }
 const meInfo = () => ({ nick: profile ? profile.nick : '사장님', face: myFace(), q: room.alloc.q, b: room.alloc.b, ready: false });
@@ -1126,7 +1159,9 @@ async function startLobbyWatch() {
 }
 async function stopLobbyWatch() { const w = MP.lobbyW; MP.lobbyW = null; MP.rooms = null; if (w) await w.leave(); }
 async function mpEnd() {
-  MP.game = false; gate = null; mpSaveClear(); if (S) S.mpMul = 1;
+  MP.game = false; gate = null; mpSaveClear(); if (S && !S.players) S.mpMul = 1;
+  if (S && S.players) setS(null);   // 공유 시장 판은 방을 나가면 이어할 수 없다 (다시 들어오기 저장만 남는다)
+  Object.assign(MPS, { hostKey: null, tr: null, gate: null, backup: null, myOk: 0, x: {}, lastFrame: 0, spawn: [] });
   el('mpCard').hidden = true; el('rpMpWrap').hidden = true; el('rpMpLeave').hidden = true;
   const s = MP.sess; MP.sess = null; MP.view = null;
   MP.bubbles = {}; MP.tauntTo = null; renderTaunts(true); el('tauntFeed').innerHTML = '';
@@ -1156,15 +1191,15 @@ function renderRooms() {
   for (const r of MP.rooms) list.append(roomRow({ ...r, marketLabel: r.market === 'rand' ? '랜덤 시장' : `시장 ${r.seed}번` }, () => joinReal(r.code)));
 }
 function renderLobby() {
-  chipGroup('rmMax', [[2, '2명'], [3, '3명'], [4, '4명'], [6, '6명']], () => room.max, v => { room.max = v; });
+  chipGroup('rmMax', [[2, '2명'], [3, '3명'], [4, '4명']], () => room.max, v => { room.max = v; });
   chipGroup('rmDiff', Object.entries(DIFF).map(([k, v]) => [k, v.name]), () => room.diff, v => { room.diff = v; });
   chipGroup('rmMarket', [['rand', '랜덤 시장'], ['num', '번호로 고르기']], () => room.market, v => { room.market = v; el('rmSeed').hidden = v !== 'num'; });
   el('rmSeed').hidden = room.market !== 'num';
-  chipGroup('rmSpeed', [[0, '각자'], [1, '모두 1배속'], [2, '모두 2배속'], [4, '모두 4배속']], () => room.speed, v => { room.speed = v; });
+  chipGroup('rmSpeed', [[0, '방장이 조절'], [1, '모두 1배속'], [2, '모두 2배속'], [4, '모두 4배속']], () => room.speed, v => { room.speed = v; });
   renderMpResume();
   if (!el('rmName').value && profile) el('rmName').placeholder = `${profile.nick} 사장님의 방`;
   el('roomListPill').textContent = MP.mode ? '실시간' : '예시';
-  if (MP.mode) { noteBox('lobbyNote', `${MP_MODE_TEXT[MP.mode]} · 같은 방 코드로 모인 사람끼리 같은 시장에서 동시에 시작한다.`, 'live'); startLobbyWatch(); }
+  if (MP.mode) { noteBox('lobbyNote', `${MP_MODE_TEXT[MP.mode]} · 같은 방 코드로 모인 사람끼리 한 거리에서 같은 손님을 두고 경쟁한다.`, 'live'); startLobbyWatch(); }
   else noteBox('lobbyNote', '실시간 서버가 아직 연결되지 않아 디자인 미리보기로 보인다. 아래 공개 방과 참가자는 예시다.');
   renderRooms();
 }
@@ -1262,7 +1297,7 @@ function renderRoom() {
   for (let i = ps.length; i < room.max; i++) { const d = document.createElement('div'); d.className = 'player empty'; d.textContent = `빈 자리 · 코드 ${room.code}를 공유해 초대`; box.append(d); }
   kv(el('roomSettings'), [
     ['난도', DIFF[room.diff].name], ['시장', room.market === 'rand' ? '랜덤 (시작할 때 공개)' : `${room.seed}번`], ['인원', `최대 ${room.max}명`],
-    ['공개', room.pub === false ? '비공개 (코드로만)' : '공개 방 목록'], ['순위 기준', '12개월 뒤 기업가치'], ['시간', (room.speed ? `모두 ${room.speed}배속` : '배속은 각자') + ' · 월말마다 모두 맞춘다'], ['입소문', '다른 사장님보다 싸면 손님 최대 +6%'], ['경영 계약', '없음 (같은 조건)'],
+    ['공개', room.pub === false ? '비공개 (코드로만)' : '공개 방 목록'], ['순위 기준', '12개월 뒤 기업가치'], ['거리', '한 거리에 모두의 가게 + 뉴웨이브 · 같은 손님을 나눠 갖는다'], ['시간', (room.speed ? `모두 ${room.speed}배속` : '배속은 방장이 조절') + ' · 모두 같은 시간 · 월말 결산은 다 같이'], ['경영 계약', '없음 (같은 조건)'],
   ]);
 
   el('raQ').textContent = room.alloc.q; el('raB').textContent = room.alloc.b;
@@ -1314,6 +1349,7 @@ el('roomCopy').addEventListener('click', async () => {
 function mpBegin(r) {
   MP.game = true; gate = null;
   showFront(null);
+  return mpSharedBegin(r);
   begin({ diff: r.diff, adv: 'analyst', contract: 'none', seed: r.seed, randomMarket: r.market === 'rand', alloc: { ...room.alloc }, noSave: true, mp: { code: MP.sess.code, name: r.name, speed: r.speed || 0 } });
   syncSpeed();
   el('mpCard').hidden = false; el('mpCode').textContent = MP.sess.code;
@@ -1323,8 +1359,8 @@ function mpBegin(r) {
 // 하루·월말·끝날 때 내 진행을 방에 알린다 (기업가치는 판 중간에도 같은 식으로 계산)
 function mpProgress(now) {
   if (!mpGame()) return;
-  const p = { phase: S.ended ? 'done' : 'play', g: S.g, m: S.months.length, value: Math.round(companyValue().value - companyValue().investorCut), ended: S.ended || null };
-  if (S.ended) { const r = evaluate(), c = companyValue(); p.value = Math.round(r.value - c.investorCut); p.grade = r.grade; }
+  const p = { phase: S.ended ? 'done' : 'play', g: S.g, m: S.months.length, value: Math.round(companyValue().value - companyValue().investorCut), ended: S.ended === 'quit' ? null : S.ended || null };
+  if (S.ended && S.ended !== 'quit') { const r = evaluate(), c = companyValue(); p.value = Math.round(r.value - c.investorCut); p.grade = r.grade; }
   Object.assign(p, mpIdleNow());
   MP.sess.report(p, now);
   mpRumorApply();
@@ -1339,7 +1375,7 @@ function rankList(box, rows) {
     const n = document.createElement('span'); n.className = 'rk-name'; n.textContent = p.nick + (p.me ? ' (나)' : '') + (p.gone ? ' · 나감' : '');
     const v = document.createElement('span'); v.className = 'num';
     const val = p.value == null ? '-' : fmtM(p.value);
-    v.textContent = p.ended === 'bankrupt' ? `파산 · ${p.m}월` : p.phase === 'done' ? `${val} · 끝${p.grade ? ' ' + p.grade : ''}` : `${val} · ${p.st && !p.gone ? `${p.st}월 결산` : dateLabel(p.g)}`;
+    v.textContent = p.quit ? `${val} · 문 닫음` : p.ended === 'bankrupt' ? `파산 · ${p.m}월` : p.phase === 'done' ? `${val} · 끝${p.grade ? ' ' + p.grade : ''}` : `${val} · ${p.st && !p.gone ? `${p.st}월 결산` : dateLabel(p.g)}`;
     if (!p.gone && p.phase === 'play' && p.idle) { const t = document.createElement('span'); t.className = 'idle'; t.textContent = p.idle === 'away' ? '자리 비움' : '정지 중'; n.append(t); }
     if (MP.muted.has(p.key)) n.append(' 🔇');
     if (p.ended === 'bankrupt') v.classList.add('neg');
@@ -1351,7 +1387,9 @@ function rankList(box, rows) {
 }
 function renderMpRank() {
   if (!mpGame() || !MP.view) return;
+  if (S.players) MP.view.rank = sharedRank();
   rankList(el('mpRank'), MP.view.rank);
+  if (S.players) { mpStatusLine(); mpRumorApply(); return; }
   const sp = rankSpread(MP.view.rank), spEl = el('mpSpread');
   spEl.hidden = sp < DPM; if (sp >= DPM) spEl.textContent = `사장님들 날짜가 ${sp}일 차이 난다 · 진행 중 순위라 앞선 사람이 유리하게 보일 수 있다. 월말에 다시 맞춰진다.`;
   mpRumorApply();
@@ -1361,11 +1399,13 @@ function renderReportRank() {
   if (!S || !S.cfg.mp || !MP.sess || !MP.view) { wrap.hidden = true; return; }
   wrap.hidden = false; el('rpMpLeave').hidden = false;
   el('rpMpTitle').textContent = `같은 시장 순위 · '${S.cfg.mp.name}' · 시장 ${S.cfg.seed}번`;
+  if (S.players) MP.view.rank = sharedRank();
   const rows = MP.view.rank; rankList(el('rpMpRank'), rows); renderTaunts();
   const playing = rows.filter(p => p.phase === 'play' && !p.gone).length;
   el('rpMpNote').textContent = playing ? `아직 영업 중인 사장님 ${playing}명 · 모두 끝나면 순위가 확정된다. 이 화면에서 기다리면 바로 바뀐다.` : '모두 끝났다. 최종 순위다. 등급(S~D)은 각자 같은 시장의 기준 가게와 비교한 것이다.';
 }
 function mpChanged() {
+  if (MP.view && S && S.players) MP.view.rank = sharedRank();
   if (!el('roomScreen').hidden && MP.sess && !MP.sess.started) renderRoom();
   if (mpGame()) { renderMpRank(); gateTick(); }
   if (!el('report').hidden) renderReportRank();
@@ -1383,6 +1423,7 @@ function gateUI(w) {
   ok.disabled = left > 0; ok.textContent = left ? '기다리는 중…' : '기다리지 않고 다음 달로';
 }
 function gateTick() {
+  if (S && S.players) return;
   if (!gate || !gate.want) return;
   if (el('settleModal').hidden || !mpGame()) { gate = null; gateUI(null); return; }
   const w = gateList();
@@ -1390,6 +1431,11 @@ function gateTick() {
   gateUI(w);
 }
 function continueSettle() {
+  if (S && S.players) {   // 공유 시장: 확인했다고 알리고 닫는다 (방장은 모두 확인하거나 시간이 지나면 다음 달로)
+    const m = S.settleOpen || S.months.length;
+    MPS.myOk = Math.max(MPS.myOk, m); if (MP.sess) MP.sess.report({ ok: MPS.myOk }, true);
+    gate = null; gateUI(null); closeSettle(); return;
+  }
   if (mpGame() && S.settleOpen && !S.ended) {
     if (!gate || gate.month !== S.settleOpen) gate = { month: S.settleOpen, since: Date.now(), want: false };
     const w = gateList();
@@ -1574,6 +1620,7 @@ el('meChip').addEventListener('keydown', e => { if (e.key === 'Enter' || e.key =
 /* ---------- 가격 비교 입소문 · 정지/자리 비움 알리기 ---------- */
 function mpRumorApply() {
   const box = el('mpRumor');
+  if (S && S.players) { box.hidden = true; return; }   // 공유 시장은 진짜 손님을 나눠서 입소문 보정이 없다
   if (!mpGame() || !MP.view || S.ended) { if (S) S.mpMul = 1; box.hidden = true; return; }
   const r = rumor(myPrice(), MP.view.rank, mpKey());
   S.mpMul = r.mul; S.mpRumor = r;
@@ -1587,6 +1634,7 @@ function mpRumorApply() {
   box.append(lead, b, t);
 }
 function mpIdleNow() {
+  if (S && S.players) return { idle: document.hidden ? 'away' : null, st: !el('settleModal').hidden && S.settleOpen ? S.settleOpen : 0, price: S.me.price };
   return { idle: pauses.has('hidden') ? 'away' : pauses.has('user') ? 'pause' : null, st: !el('settleModal').hidden && S.settleOpen ? S.settleOpen : 0, price: myPrice() };
 }
 function mpIdleSync() {
@@ -1596,11 +1644,218 @@ function mpIdleSync() {
   MP.idleSent = k; MP.sess.report(v);
 }
 
+/* ---------- 공유 시장: 한 거리에서 같은 손님을 두고 동시에 경쟁 ----------
+   방장 브라우저가 거리 전체를 계산하고(engine.js S.players), 틱마다 바뀐 값을 모두에게 보낸다(mpsync.js).
+   다른 사장님은 받은 상태를 그리기만 하고, 결정(가격·투자·대출·결정 창 선택 등)은 방장에게 보낸다.
+   월말 결산은 다 같이: 모두 확인하거나 SETTLE_WAIT_MS가 지나면 다음 달로. 방장이 나가면 남은 사람 중 먼저 들어온 사람이 월말 백업에서 이어서 계산한다. */
+const SETTLE_WAIT_MS = 30000;
+const MPS = { hostKey: null, tr: null, gate: null, backup: null, myOk: 0, x: {}, lastFrame: 0, lastSent: 0, spawn: [], dirty: false, room: null, fullAt: {}, needAt: 0, actId: 0, cAcc: 0, lastStepAt: 0, rankAt: 0, rank: null };
+const escHtml = t => String(t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const myFaceSrc = () => faceOf(profile ? profile.nick : '사장님', myFace());
+const evSig = e => (e ? e.key : '');
+
+function mpSharedBegin(r) {
+  Object.assign(MPS, { room: r, myOk: 0, x: {}, spawn: [], gate: null, backup: null, lastFrame: Date.now(), fullAt: {}, rank: null });
+  VIS.cust = []; VIS.queue = []; VIS.pops = []; acc = 0; pauses.clear(); speed = r.speed || 1;
+  ['startScreen', 'report', 'ledger', 'eventModal', 'settleModal', 'guide'].forEach(id => el(id).hidden = true);
+  el('mpCard').hidden = false; el('mpCode').textContent = MP.sess.code;
+  if (MP.sess.isHost) {
+    const list = (MP.view ? MP.view.players : []).map(p => ({ key: p.key, nick: p.nick, face: cleanFace(p.face) || faceFromNick(p.nick), alloc: { q: p.q, b: p.b } }));
+    if (!list.some(p => p.key === mpKey())) list.unshift({ key: mpKey(), nick: meInfo().nick, face: myFace(), alloc: { ...room.alloc } });
+    mpNewGame({ diff: r.diff, adv: 'analyst', contract: 'none', seed: r.seed, randomMarket: r.market === 'rand', alloc: { ...room.alloc }, noSave: true, mp: { code: MP.sess.code, name: r.name, speed: r.speed || 0, shared: true } }, list, mpKey());
+    MPS.hostKey = mpKey(); MPS.tr = makeTracker();
+    for (const k of S.order) if (k !== mpKey()) mpSendFull(k);
+    mpBackup();
+    mpSharedUI();
+    toast(`'${r.name}' 시작 · 시장 ${r.seed}번, 한 거리에 ${S.order.length}명의 가게가 문을 열었다. 손님은 모두 같은 손님이다.`);
+  } else {
+    setS(null); MPS.hostKey = null; mpNeed(true);
+    toast('방장 화면에서 거리를 여는 중…');
+  }
+}
+function mpSharedUI() {
+  VIS.cust = []; VIS.queue = []; VIS.pops = [];
+  ['startScreen', 'report', 'ledger', 'guide'].forEach(id => el(id).hidden = true);
+  showFront(null);
+  el('mpCard').hidden = false; if (MP.sess) el('mpCode').textContent = MP.sess.code;
+  hooks.news(); hooks.event(); updateHUD(); syncSpeed(); mpProgress(true); renderMpRank();
+  if (S.ended) hooks.end();
+}
+function mpSendFull(k) { const f = makeFull(k, MPS.tr); if (f && MP.sess) MP.sess.send(f); }
+function mpBackup() {
+  if (!MP.sess || !S || S.client) return;
+  const snap = snapshot();
+  if (snap.length < 240000) MP.sess.send({ t: 'bk', snap });   // 실시간 메시지 한도(256KB) 안에서만
+  mpSave();
+}
+function mpNeed(force) {
+  const now = Date.now(); if (!MP.sess || (!force && now - MPS.needAt < 1500)) return;
+  MPS.needAt = now; MP.sess.send({ t: 'need' });
+}
+const mpSendAct = (name, args) => { if (MP.sess) MP.sess.send({ t: 'act', name, args, id: ++MPS.actId }); };
+// 사장님 화면의 결정: 엔진이 내 화면에 먼저 반영한 뒤 여기로 넘긴다
+hooks.act = (name, args) => {
+  if (!MP.sess || !S || !S.client) return;
+  if (name === 'resolve') { MPS.resolvedKey = args[1]; MPS.resolvedAt = Date.now(); }
+  if (name === 'setPrice') {
+    MPS.priceHold = { v: S.me.price, until: Date.now() + 1500 };   // 방장 계산이 돌아올 때까지 슬라이더가 튀지 않게
+    if (!args[1]) {   // 끄는 중: 0.25초에 한 번만
+      MPS.pricePend = args;
+      if (!MPS.priceTimer) MPS.priceTimer = setTimeout(() => { MPS.priceTimer = null; if (MPS.pricePend) mpSendAct('setPrice', MPS.pricePend); MPS.pricePend = null; }, 250);
+      return;
+    }
+    clearTimeout(MPS.priceTimer); MPS.priceTimer = null; MPS.pricePend = null;
+  }
+  mpSendAct(name, args);
+};
+// 방장: 모두가 이 달 결산을 확인했나 (안 보이는 사람·끝난 가게는 기다리지 않는다)
+function mpGateBlocked() {
+  if (!MPS.gate) return false;
+  const ps = MP.view ? MP.view.players : [];
+  const here = new Set(ps.map(p => p.key)); here.add(mpKey());
+  const okOf = k => k === mpKey() ? MPS.myOk : ((ps.find(p => p.key === k) || {}).ok || 0);
+  const w = settleWaiting(MPS.gate.m, here, okOf);
+  MPS.gate.wait = w;
+  if (!w.length || Date.now() - MPS.gate.since > SETTLE_WAIT_MS) { MPS.gate = null; MPS.dirty = true; return false; }
+  return true;
+}
+function mpStep(dt, now = performance.now()) {
+  MPS.lastStepAt = now;
+  const tickSec = SEC_DAY / TICKS, evBar = left => { if (S.event && S.event.ticksLeft != null) el('evTimer').style.width = clamp((S.event.ticksLeft - left) / TICKS * 100, 0, 100) + '%'; };
+  if (S.client) {   // 다음 상태가 올 때까지 하루 진행만 부드럽게 앞으로
+    const x = MPS.x, run = !S.over && !x.gate && Date.now() - MPS.lastFrame < 5000;
+    const g = run ? dt * (x.speed || 1) * (x.slow || 1) : 0;
+    MPS.cAcc = Math.min(tickSec * 0.98, MPS.cAcc + g);
+    S.dayFrac = clamp((S.tick + MPS.cAcc / tickSec) / TICKS, 0, 1); evBar(MPS.cAcc / tickSec);
+    if (MPS.priceHold && MPS.priceHold.until > Date.now()) S.me.price = MPS.priceHold.v;
+    return g;
+  }
+  let gdt = 0;
+  if (!S.over && !mpGateBlocked()) {
+    const slow = alive().some(k => pv(k).event) ? 0.25 : 1;   // 누구든 결정 창이 떠 있으면 거리 전체가 천천히
+    gdt = dt * speed * slow; acc += gdt;
+    while (acc >= tickSec && !S.over) {
+      acc -= tickSec; const g0 = S.g;
+      engineTick(); MPS.dirty = true;
+      if (S.g !== g0 && S.g % DPM === 0) {   // 월말: 백업을 남기고, 다 같이 결산을 확인할 때까지 멈춘다
+        mpBackup();
+        if (!S.over && S.g < MONTHS * DPM) { MPS.gate = { m: S.g / DPM, since: Date.now(), wait: [] }; acc = 0; break; }
+      }
+    }
+    S.dayFrac = clamp((S.tick + acc / tickSec) / TICKS, 0, 1); evBar(acc / tickSec);
+  }
+  mpHostSend(now);
+  return gdt;
+}
+function mpHostSend(now = performance.now()) {
+  if (!MP.sess || !MPS.tr || !S || S.client) return;
+  if (!(MPS.dirty ? now - MPS.lastSent > 150 : now - MPS.lastSent > 1000)) return;
+  MPS.lastSent = now; MPS.dirty = false;
+  const fr = makeFrame(MPS.tr, MPS.spawn); MPS.spawn = [];
+  const slow = alive().some(k => pv(k).event) ? 0.25 : 1;
+  fr.x = { speed, slow, gate: MPS.gate ? { m: MPS.gate.m, wait: MPS.gate.wait || [], left: Math.max(0, Math.ceil((SETTLE_WAIT_MS - (Date.now() - MPS.gate.since)) / 1000)) } : null };
+  MPS.rank = fr.rank; MPS.rankAt = Date.now();
+  MP.sess.send(fr);
+}
+// 방장 탭이 가려져도(requestAnimationFrame이 멈춘다) 거리는 계속 흐르게
+setInterval(() => {
+  if (!S || !S.players || !MP.sess) { if (MP.game && MP.sess && !S) mpNeed(); return; }
+  const now = performance.now();
+  if (!S.client && now - MPS.lastStepAt > 400) { mpStep(Math.min(1, (now - MPS.lastStepAt) / 1000), now); if (document.hidden) mpIdleSync(); }
+  if (S.client && Date.now() - MPS.lastFrame > 8000) mpNeed();
+}, 500);
+function mpOnMsg(m) {
+  const me = mpKey(), now = Date.now();
+  if (S && S.players && !S.client) {   // 방장
+    if (m.t === 'act' && typeof m.name === 'string' && S.players[m.from]) {
+      const err = m.name === 'quit' ? (mpRetire(m.from), null) : mpAct(m.from, m.name, m.args);
+      MPS.dirty = true;
+      if (err && m.id) MP.sess.send({ t: 'ack', to: m.from, id: m.id, err: String(err).slice(0, 120) });
+    } else if (m.t === 'need' && S.players[m.from] && now - (MPS.fullAt[m.from] || 0) > 800) { MPS.fullAt[m.from] = now; mpSendFull(m.from); }
+    return;
+  }
+  if (m.t === 'bk') { MPS.backup = typeof m.snap === 'string' ? m.snap : null; return; }
+  if (m.t === 'ack') { if (m.to === me && m.err && m.err !== '지난 결정이다.') toast(m.err); return; }
+  if (m.t === 'full') { if (m.to === me && m.me && m.sh) mpApplyFull(m); return; }
+  if (m.t !== 'f' || !MP.game) return;
+  if (!S || !S.client) return mpNeed();
+  if (m.from !== MPS.hostKey) { MPS.hostKey = m.from; S.seq = 0; }   // 방장이 바뀌었다
+  const o = applyFrame(S, m, me);
+  MPS.x = m.x || {}; MPS.lastFrame = now; MPS.cAcc = 0;
+  if (o.need) return mpNeed(true);
+  if (MPS.priceHold && MPS.priceHold.until > now) S.me.price = MPS.priceHold.v;
+  if (o.spawn.length) hooks.spawn(o.spawn, true);
+  if (o.news) hooks.news();
+  if (o.event) {
+    const mine = S.event && S.event.key === MPS.resolvedKey && now - (MPS.resolvedAt || 0) < 3000;   // 방금 고른 결정 창이 잠깐 다시 뜨지 않게
+    if (!mine) { hooks.event(); if (S.event) hooks.sfx?.('event'); }
+  }
+  if (o.banner && !S.ended) hooks.banner(o.banner);
+  if (o.end) hooks.end();
+  if ((MPS.x.speed || 1) !== speed) syncSpeed();
+  if (o.day || o.banner || o.end) renderMpRank();
+}
+function mpApplyFull(m) {
+  const first = !S || !S.client;
+  setS(clientFromFull(m, mpKey()));
+  MPS.hostKey = m.from; MPS.lastFrame = Date.now(); MPS.cAcc = 0;
+  if (first) { VIS.cust = []; VIS.queue = []; VIS.pops = []; pauses.clear(); ['eventModal', 'settleModal'].forEach(id => el(id).hidden = true); }
+  mpSharedUI();
+  if (first) toast(`같은 거리에 들어왔다 · ${dateLabel(S.g)}. 손님은 모두 같은 손님이다.`);
+}
+// 방장이 안 보인다: 남은 사람 중 가장 먼저 들어온 사람이 월말 백업에서 이어서 계산한다
+function mpHostGone(v) {
+  if (!S || !S.players || !MP.sess || S.over || !S.client) return;
+  const next = v.players.filter(p => !p.gone)[0];
+  if (!next || next.key !== mpKey()) { toast('방장 연결이 끊겼다. 다음 방장이 이어서 계산하기를 기다리는 중…'); return; }
+  if (!MPS.backup) { toast('방장이 나갔는데 이어서 계산할 백업이 없다.'); return; }
+  let s; try { s = restore(MPS.backup); } catch (e) { toast('백업을 읽지 못해 이어서 계산할 수 없다.'); return; }
+  setS(s);
+  if (!mpTakeOver(mpKey())) { toast('백업에 내 가게가 없다.'); return; }
+  MPS.tr = makeTracker(); MPS.hostKey = mpKey(); MPS.gate = null; MPS.myOk = Math.max(MPS.myOk, S.months.length); acc = 0;
+  MP.sess.promote(MPS.room || { name: S.cfg.mp.name, diff: S.cfg.diff, seed: S.cfg.seed, speed: S.cfg.mp.speed });
+  for (const k of S.order) if (k !== mpKey()) mpSendFull(k);
+  mpSharedUI();
+  toast('방장이 나가서 내가 이어서 계산한다 · 지난 월말 상태부터 다시 흐른다.');
+}
+function mpSharedQuit() {
+  if (!S || !S.players) return;
+  if (S.client) { mpSendAct('quit', []); return; }
+  mpRetire(mpKey()); MPS.dirty = true; MPS.lastSent = 0; mpHostSend(); mpBackup();   // 다음 방장이 내 가게를 닫힌 채로 이어받는다
+}
+// 순위판: 방장이 보낸 요약 + 접속 상태
+function sharedRank() {
+  if (!S || !S.players) return [];
+  let rows = S.client ? S.rank : MPS.rank;
+  if (!S.client && (!rows || Date.now() - MPS.rankAt > 700)) { rows = MPS.rank = publicRows(); MPS.rankAt = Date.now(); }
+  const pres = new Map((MP.view ? MP.view.players : []).map(p => [p.key, p]));
+  return rankRows((rows || []).map((r, i) => {
+    const p = pres.get(r.key), quit = r.ended === 'quit';
+    return { ...r, joinedAt: p ? p.joinedAt : 1e15 + i, me: r.key === mpKey(), quit, gone: quit, phase: r.ended && !quit ? 'done' : 'play', ended: quit ? null : r.ended, g: S.g,
+      idle: r.key === mpKey() ? null : !p ? 'away' : p.idle, st: p ? p.st : null };
+  }));
+}
+// 순위판 아래 한 줄: 월말 결산 대기 · 방장 연결
+function mpStatusLine() {
+  const box = el('mpSpread'); let t = '';
+  if (S && S.client && Date.now() - MPS.lastFrame > 5000) t = '방장 연결을 기다리는 중… 잠시 뒤에도 그대로면 방장이 나간 것일 수 있다.';
+  else {
+    const gt = S && S.client ? MPS.x.gate : MPS.gate ? { m: MPS.gate.m, wait: MPS.gate.wait || [], left: Math.max(0, Math.ceil((SETTLE_WAIT_MS - (Date.now() - MPS.gate.since)) / 1000)) } : null;
+    if (gt) {
+      const names = (gt.wait || []).filter(k => k !== mpKey()).map(k => (S.players[k] && S.players[k].nick) || '사장님');
+      const meWait = (gt.wait || []).includes(mpKey());
+      t = `${gt.m}월 결산 · ` + (meWait ? '결산을 확인하면 다음 달로 넘어간다' : names.length ? `${names.join(', ')} 확인 기다리는 중` : '곧 다음 달') + ` · 최대 ${gt.left}초`;
+    }
+  }
+  box.hidden = !t; box.textContent = t;
+}
+
 /* ---------- 게임 중 기권하고 나가기 (두 번 눌러야 나간다) ---------- */
 let quitArmed = 0;
 el('mpQuit').addEventListener('click', async () => {
   if (Date.now() - quitArmed > 3000) { quitArmed = Date.now(); el('mpQuit').classList.add('armed'); el('mpQuit').textContent = '한 번 더 누르면 기권한다'; setTimeout(() => { el('mpQuit').classList.remove('armed'); el('mpQuit').textContent = '기권하고 나가기'; }, 3000); return; }
   quitArmed = 0; el('mpQuit').classList.remove('armed'); el('mpQuit').textContent = '기권하고 나가기';
+  if (S && S.players) mpSharedQuit();
   pauses.add('end'); await mpEnd(); el('report').hidden = true;
   showFront('lobbyScreen'); renderLobby(); toast('기권했다. 다른 사장님 순위판에는 \'나감\'으로 남는다.');
 });
@@ -1615,7 +1870,8 @@ function mpSave() {
   if (!mpGame() || S.ended || !MP.sess.me) return;
   try {
     const known = (MP.view ? MP.view.rank : []).filter(p => !p.me).map(({ key, nick, face, joinedAt, phase, g, m, value, ended, grade }) => ({ key, nick, face, joinedAt, phase, g, m, value, ended, grade }));
-    localStorage.setItem(MP_SAVE + mpKey(), JSON.stringify({ v: 1, at: Date.now(), code: MP.sess.code, key: mpKey(), me: MP.sess.me, known, snap: snapshot() }));
+    const snap = S.client ? JSON.stringify({ client: true, S: { g: S.g } }) : snapshot();   // 공유 시장 사장님은 방장에게서 다시 받는다
+    localStorage.setItem(MP_SAVE + mpKey(), JSON.stringify({ v: 1, at: Date.now(), code: MP.sess.code, key: mpKey(), me: MP.sess.me, known, snap, shared: !!S.players, room: MPS.room }));
     sessionStorage.setItem(MP_SAVE_TAB, mpKey());
   } catch (e) { /* 저장소를 못 쓰면 건너뛴다 */ }
 }
@@ -1648,6 +1904,7 @@ el('mpResumeGo').addEventListener('click', async () => {
   MP.busy = true; el('mpResumeGo').disabled = true;
   let sess = null;
   try {
+    if (o.shared) { sess = await mpResumeShared(o); return; }
     let s; try { s = restore(o.snap); } catch (e) { mpSaveClear(o.key); renderMpResume(); throw new Error('저장된 판을 읽지 못해 지웠다.'); }
     await stopLobbyWatch();
     useMpKey(o.key);
@@ -1672,6 +1929,33 @@ el('mpResumeGo').addEventListener('click', async () => {
   finally { MP.busy = false; el('mpResumeGo').disabled = false; renderMpResume(); }
 });
 
+// 공유 시장 다시 들어가기: 방장이 있으면 사장님으로 돌아가 상태를 다시 받고, 아무도 계산하고 있지 않으면 내 저장(방장이었을 때)에서 이어서 계산한다
+async function mpResumeShared(o) {
+  await stopLobbyWatch();
+  useMpKey(o.key);
+  const sess = newSession(await mpTransport());
+  const me = { ...o.me, host: false }; delete me.room;
+  await sess.rejoin(o.code, me, o.known || []);
+  MP.sess = sess; MP.view = sess.view(); MP.game = true; gate = null;
+  Object.assign(MPS, { room: o.room, myOk: me.ok || 0, x: {}, spawn: [], gate: null, backup: null, lastFrame: Date.now(), fullAt: {}, rank: null, hostKey: null, tr: null });
+  let full = null; try { full = JSON.parse(o.snap).client ? null : o.snap; } catch (e) { full = null; }
+  if (!sess.view().host && full) {
+    setS(restore(full));
+    if (!mpTakeOver(o.key)) throw new Error('저장된 판에 내 가게가 없다.');
+    MPS.tr = makeTracker(); MPS.hostKey = o.key; acc = 0; speed = S.uiSpeed || 1;
+    sess.promote(o.room || { name: S.cfg.mp.name, diff: S.cfg.diff, seed: S.cfg.seed, speed: S.cfg.mp.speed });
+    for (const k of S.order) if (k !== o.key) mpSendFull(k);
+    mpSharedUI();
+    toast(`방 ${o.code}에 다시 들어왔다 · 아무도 계산하고 있지 않아 내가 이어서 계산한다.`);
+  } else {
+    setS(null); showFront(null);
+    ['report', 'ledger', 'eventModal', 'settleModal', 'guide'].forEach(id => el(id).hidden = true);
+    el('mpCard').hidden = false; el('mpCode').textContent = o.code;
+    mpNeed(true);
+    toast(`방 ${o.code}에 다시 들어왔다 · 방장에게서 거리 상태를 받는 중…`);
+  }
+  return sess;
+}
 el('rpMpLeave').addEventListener('click', async () => { el('report').hidden = true; await mpEnd(); showFront('lobbyScreen'); renderLobby(); });
 mpSetup();
 
@@ -1800,7 +2084,8 @@ let last = performance.now();
 function frame(now) {
   const dt = Math.min(0.1, (now - last) / 1000); last = now;
   let gdt = 0;
-  if (S && !S.ended && !isPaused()) {
+  if (S && S.players) gdt = mpStep(dt, now);
+  else if (S && !S.ended && !isPaused()) {
     const slow = S.event && S.event.ticksLeft != null ? 0.25 : 1;
     gdt = dt * speed * slow;
     acc += gdt;
@@ -1811,7 +2096,7 @@ function frame(now) {
   }
   updateVisual(gdt);
   draw();
-  hudT += dt; if (hudT > 0.12) { hudT = 0; updateHUD(); syncBgm(); gateTick(); mpIdleSync(); }
+  hudT += dt; if (hudT > 0.12) { hudT = 0; updateHUD(); syncBgm(); gateTick(); mpIdleSync(); if (S && S.players && MP.sess) { mpStatusLine(); if ((rankT += 1) % 6 === 0) renderMpRank(); } }
   requestAnimationFrame(frame);
 }
 syncSpeed();

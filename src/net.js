@@ -23,15 +23,16 @@ export async function mpTransport() {
   const sb = createClient(URL_, KEY_, { auth: { persistSession: false, autoRefreshToken: false, detectSessionInUrl: false } });
   transport = {
     kind: 'supabase',
-    join(topic, { key, onSync, onStatus }) {
+    join(topic, { key, onSync, onStatus, onMsg }) {
       const ch = sb.channel(topic, { config: { presence: { key }, broadcast: { self: false } } });
+      if (onMsg) ch.on('broadcast', { event: 'm' }, ({ payload }) => onMsg(payload));
       ch.on('presence', { event: 'sync' }, () => {
         const st = ch.presenceState(), out = {};
         for (const [k, arr] of Object.entries(st)) if (arr && arr.length) { const { presence_ref, ...p } = arr[arr.length - 1]; out[k] = p; }
         onSync(out);
       });
       ch.subscribe(status => { if (onStatus) onStatus(status); });
-      return { track: p => ch.track(p), untrack: () => ch.untrack(), leave: () => sb.removeChannel(ch) };
+      return { track: p => ch.track(p), untrack: () => ch.untrack(), leave: () => sb.removeChannel(ch), send: m => ch.send({ type: 'broadcast', event: 'm', payload: m }) };
     },
   };
   return transport;

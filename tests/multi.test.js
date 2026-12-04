@@ -13,7 +13,7 @@ test('방 코드: 6자리, 헷갈리는 글자(O·0·I·1) 없음', () => {
 
 test('받은 방 설정은 모양을 맞춘다 (이상한 값은 기본값으로)', () => {
   const r = cleanRoom({ name: '<b>아주아주아주아주아주아주 긴 이름</b>', max: 99, diff: 'god', market: 'x', seed: -5, phase: 'hack' });
-  assert.equal(r.name.length, 16); assert.equal(r.max, 6); assert.equal(r.diff, 'basic'); assert.equal(r.market, 'rand'); assert.equal(r.seed, 1024); assert.equal(r.phase, 'wait');
+  assert.equal(r.name.length, 16); assert.equal(r.max, 4); assert.equal(r.diff, 'basic'); assert.equal(r.market, 'rand'); assert.equal(r.seed, 1024); assert.equal(r.phase, 'wait');
 });
 
 test('방장이 먼저, 그다음 들어온 순서. 방장이 둘이면 먼저 연 쪽', () => {

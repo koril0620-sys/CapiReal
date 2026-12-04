@@ -58,7 +58,7 @@ test('행동은 그 플레이어 가게에만 (돈·기록·결정)', () => {
   assert.match(act('b', 'invest', ['money']), /없는 투자/);
   assert.match(act('zz', 'borrow'), /없는 플레이어/);
   assert.match(act('b', 'setPrice', ['abc']), /가격/);
-  act('b', 'setPrice', [999999]); assert.equal(pv('b').me.price, 20000, '가격은 범위 안으로');
+  act('b', 'setPrice', [999999, true]); assert.equal(pv('b').me.price, 20000, '가격은 범위 안으로');
   assert.match(act('b', 'resolve', [0]), /지난 결정/);
 });
 
@@ -125,4 +125,17 @@ test('혼자 하기는 멀티 코드를 타지 않는다', () => {
   assert.equal(r.months, MONTHS);
   // withP는 혼자 하기에서 그냥 실행
   quiet(); newGame(cfg()); assert.equal(withP('x', () => 5), 5);
+});
+
+test('등급 기준: 같은 거리에서 모두가 아무것도 안 했을 때의 이익 (각자 따로)', async () => {
+  const { evaluate } = await import('../src/engine.js');
+  quiet(); const t0 = Date.now();
+  mpNewGame({ ...cfg(13), baseline: undefined }, P3, 'a');
+  const ms = Date.now() - t0;
+  for (const k of S.order) assert.ok(Number.isFinite(pv(k).baseGain), k + ' 기준 이익');
+  assert.ok(ms < 1500, `시작이 오래 걸리지 않는다 (${ms}ms)`);
+  assert.equal(S.g, 0, '기준을 돌린 뒤 진짜 판은 1월 1일차부터');
+  // 모두 아무것도 안 하면(결정 창도 그냥 두면) 기준과 같다
+  let guard = 0; while (!S.over && guard++ < 20000) engineTick();
+  for (const k of S.order) withP(k, () => { const r = evaluate(); assert.ok(Math.abs(r.edge) < 1, `${k} edge ${r.edge}`); });
 });
