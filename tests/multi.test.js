@@ -197,3 +197,13 @@ test('한마디 주고받기: 새로 한 말만 전해지고, 3초에 한 번까
   assert.equal(heard.length, 2);   // 같은 말이 presence로 다시 와도 한 번만
   await Promise.all([H.s.leave(), A.s.leave()]);
 });
+
+test('순위: 끝내지 않고 나간 사람은 끝까지 한 사람 아래, 파산보다는 위', () => {
+  const r = rankRows([
+    { key: 'left', phase: 'play', value: 9000, gone: true, joinedAt: 1 },
+    { key: 'fin', phase: 'done', value: 2000, ended: 'clear', joinedAt: 2 },
+    { key: 'bank', phase: 'done', value: 9999, ended: 'bankrupt', joinedAt: 3 },
+    { key: 'finGone', phase: 'done', value: 3000, ended: 'clear', gone: true, joinedAt: 4 },
+  ]);
+  assert.deepEqual(r.map(p => p.key), ['finGone', 'fin', 'left', 'bank']);
+});

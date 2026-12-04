@@ -1428,7 +1428,7 @@ function tauntHeard({ from, id, to, toMe }) {
 function tauntWhere() {
   if (!el('roomScreen').hidden && (!MP.sess || !MP.sess.started)) return 'room';
   if (MP.sess && S && S.cfg.mp && mpGame() && !S.ended) return 'game';
-  if (MP.sess && S && S.cfg.mp && !el('report').hidden) return 'done';
+  if (MP.sess && S && S.cfg.mp && (S.ended || !el('report').hidden)) return 'done';   // 끝나면 결과 화면이 뜨기 전에도 'done'
   return null;
 }
 function tauntCtx(where) {
@@ -1436,7 +1436,8 @@ function tauntCtx(where) {
   if (MP.tauntTo && !others.some(p => p.key === MP.tauntTo)) MP.tauntTo = null;
   const target = MP.tauntTo;
   if (where === 'room') return { where, q: room.alloc.q, b: room.alloc.b, target, others };
-  const rows = MP.view ? MP.view.rank.filter(p => !p.gone) : [];
+  // 순위로 하는 말은 첫 결산 뒤부터 (1월엔 모두 비슷해서, 각자 화면에서 서로 1등으로 보일 수 있다)
+  const rows = MP.view && S.months.length >= 1 ? MP.view.rank.filter(p => !p.gone) : [];
   const i = rows.findIndex(p => p.me);
   return {
     where: where === 'game' && gate && gate.want ? 'gate' : where, phase: S.phase, rank: i + 1, n: rows.length,

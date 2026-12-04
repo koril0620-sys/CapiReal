@@ -168,10 +168,12 @@ export function startCheck(players, max) {
 export function waitingFor(players, month, meKey) {
   return players.filter(p => p.key !== meKey && !p.gone && p.phase === 'play' && !p.ended && p.m < month);
 }
-// 순위: 파산한 가게는 아래로, 나머지는 기업가치 순 (같으면 먼저 들어온 사람)
+// 순위: 파산한 가게는 맨 아래, 끝내지 않고 나간 사람은 그 위, 나머지는 기업가치 순 (같으면 먼저 들어온 사람)
+// (나간 사람의 기업가치는 나간 날에 멈춰 있어서, 끝까지 버틴 사람보다 위에 두지 않는다)
+const rankTier = p => (p.ended === 'bankrupt' ? 2 : p.gone && p.phase !== 'done' ? 1 : 0);
 export function rankRows(list) {
   return [...list].filter(p => p.phase === 'play' || p.phase === 'done')
-    .sort((a, b) => (a.ended === 'bankrupt') - (b.ended === 'bankrupt') || num(b.value, -Infinity) - num(a.value, -Infinity) || a.joinedAt - b.joinedAt)
+    .sort((a, b) => rankTier(a) - rankTier(b) || num(b.value, -Infinity) - num(a.value, -Infinity) || a.joinedAt - b.joinedAt)
     .map((p, i) => ({ ...p, rank: i + 1 }));
 }
 export function lobbyRooms(states) {
