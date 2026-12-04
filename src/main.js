@@ -568,7 +568,6 @@ function renderSegs(box, mix, share, prevShare) {
   if (box.dataset.h !== h) { box.innerHTML = h; box.dataset.h = h; }
 }
 function closeSettle() { el('settleModal').hidden = true; pauses.delete('settle'); el('stWait').hidden = true; el('stOk').disabled = false; el('stOk').textContent = '확인하고 다음 달로'; if (S && S.settleOpen) { S.settleOpen = null; autosave(); } }
-let shownEventKey = null;
 hooks.event = () => {
   const modal = $('#eventModal');
   if (!S.event) { modal.hidden = true; pauses.delete('event'); return; }
@@ -581,11 +580,11 @@ hooks.event = () => {
   ev.options.forEach((o, i) => {
     const b = document.createElement('button'); b.type = 'button'; b.className = 'opt'; b.id = 'evopt' + i;
     const t = document.createElement('b'); t.textContent = o.label; const n = document.createElement('small'); n.textContent = o.note + (!canPay(o) ? ' · 현금 부족' : '');
-    b.append(t, n); b.disabled = !canPay(o);
+    if (o.gamble) { b.classList.add('gamble'); const g = document.createElement('span'); g.className = 'gbadge'; g.textContent = '🎲 도박'; t.append(' ', g); }
+    b.append(t, n, oddsView(o)); b.disabled = !canPay(o);
     b.addEventListener('click', () => { if (locked()) return toast('정지 중에는 고를 수 없다. 시간을 다시 흐르게 하자.'); resolveEvent(i, false); });
     box.append(b);
   });
-  if (shownEventKey !== S.event.key + S.event.g) { shownEventKey = S.event.key + S.event.g; resetAi('evAiBtn', 'evAi', '✨ 조언자에게 선택지 비교 듣기'); }
   modal.hidden = false;
   if (!timed) pauses.add('event');
 };
@@ -877,7 +876,7 @@ function renderLedger() {
 })();
 
 /* ---------- AI 조언 (서버 /api/advisor) ----------
-   AI가 들어가는 자리: month(월말 결산) · final(결과 화면) · event(결정 이벤트 창) · live(진행 중 조언자 카드).
+   AI가 들어가는 자리: month(월말 결산) · final(결과 화면) · live(진행 중 조언자 카드). 결정 이벤트 창에는 조언 버튼을 두지 않는다 (확률표를 직접 보여 준다).
    키·모델·공급자는 서버 환경변수로만 정한다 (README 'AI 조언 설정'). 키가 없으면 각 자리에 기본 브리핑이 나온다. */
 const AI = { ready: null, model: null, reason: null };
 async function checkAi() {
@@ -908,10 +907,6 @@ function stateNow() {
   const me = S.me, capital = me.cash - me.debt - me.emerg;
   return { difficulty: DIFF[S.cfg.diff].name, date: dateLabel(S.g), phase: PHASES[S.phase].name, cash_man: man(me.cash), netWorth_man: man(capital), debt_man: man(me.debt + me.emerg),
     marginToBankruptcy_man: man(capital - bankruptLine()), creditGrade: CREDIT[me.credit].g, myPrice: me.price, myQuality: +me.Q.toFixed(1), myBrand: Math.round(me.B), shareToday: Math.round((S.lastShare ?? 0.5) * 100), storesOnStreet: openCount(), choices: choicesState() };
-}
-function eventPayload() {
-  const ev = PEVENTS[S.event.key];
-  return { ...stateNow(), event: { title: ev.title, body: ev.body, options: ev.options.map(o => ({ label: o.label, note: o.note, cost_man: man(o.cost), affordable: canPay(o) })) }, timed: S.event.ticksLeft != null };
 }
 function livePayload() {
   const pm = projectedMonth(), m = S.mon;
@@ -967,9 +962,24 @@ function wireAi(btnId, boxId, getPayload, kind, fallback) {
   });
 }
 wireAi('rpAiBtn', 'rpAi', () => finalPayload(evaluate()), 'final', () => el('rpBrief').textContent);
-wireAi('evAiBtn', 'evAi', eventPayload, 'event', () => `선택지마다 지금 드는 돈과 운에 맡기는 부분이 다르다. 현금 ${fmtM(S.me.cash)}, 파산선까지 ${fmtM(S.me.cash - S.me.debt - S.me.emerg - bankruptLine())}을 놓고 생각해 보자.`);
 wireAi('liveAiBtn', 'liveAi', livePayload, 'live', () => { const pm = projectedMonth(); return `이번 달 예상 영업이익 ${fmtS(pm.opEst)}, 오늘 점유율 ${pct(S.lastShare ?? 0.5)}. 경쟁사 가격과 내 원가를 나란히 보자.`; });
 function resetAi(btnId, boxId, label) { const b = el(btnId); b.hidden = false; b.disabled = false; b.textContent = label; el(boxId).hidden = true; el(boxId).textContent = ''; }
+// 선택지 결과 미리보기: 확률 막대 + 결과별 확률 (확률표는 engine.js PEVENTS의 odds·sure)
+function oddsView(o) {
+  const w = document.createElement('div'); w.className = 'odds';
+  const rows = o.odds || [[1, o.sure || '결과 정해짐', 0]];
+  if (o.odds) {
+    const bar = document.createElement('div'); bar.className = 'obar';
+    for (const [p, , tone] of rows) { const seg = document.createElement('i'); seg.className = 't' + tone; seg.style.flex = String(p); bar.append(seg); }
+    w.append(bar);
+  }
+  for (const [p, txt, tone] of rows) {
+    const r = document.createElement('div'); r.className = 'orow t' + tone;
+    const pc = document.createElement('b'); pc.textContent = o.odds ? Math.round(p * 100) + '%' : '확실';
+    r.append(pc, ' ' + txt); w.append(r);
+  }
+  return w;
+}
 
 /* ---------- 결과 리포트 ---------- */
 function showReport() {

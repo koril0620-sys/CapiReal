@@ -130,6 +130,14 @@ input[type=range]{width:100%;accent-color:var(--me)}
 .opt small{color:var(--muted);font-size:12px;line-height:1.4}
 .opt[aria-pressed="true"]{border-color:var(--me);background:var(--me-soft)}
 .opt:disabled{opacity:.4;cursor:not-allowed}
+.opt .odds{display:grid;gap:2px;margin-top:6px;font-size:12px;line-height:1.35}
+.opt .obar{display:flex;height:6px;border-radius:3px;overflow:hidden;margin-bottom:3px;background:var(--line)}
+.opt .obar i{display:block}
+.opt .obar .t1{background:var(--good)}.opt .obar .t-1{background:var(--bad)}.opt .obar .t0{background:var(--muted)}
+.opt .orow b{font-size:12px;display:inline-block;min-width:34px}
+.opt .orow.t1 b{color:var(--good)}.opt .orow.t-1 b{color:var(--bad)}.opt .orow.t0 b{color:var(--muted)}
+.opt.gamble{border-color:var(--warn)}
+.opt .gbadge{white-space:nowrap;font-size:11px;font-weight:600;color:var(--warn);border:1px solid var(--warn);border-radius:6px;padding:0 5px;vertical-align:1px}
 .primary{background:var(--me);color:#1b1407;border:0;border-radius:10px;padding:11px 20px;font-weight:600;font-size:15px}
 .ghost{background:transparent;border:1px solid var(--line);border-radius:10px;padding:10px 16px}
 .row-end{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap;align-items:center}
@@ -690,7 +698,6 @@ footer{color:var(--muted);font-size:12px;max-width:1180px;margin:4px auto 0}
     <div class="timer" id="evTimerWrap" hidden><i id="evTimer" style="width:100%"></i></div>
     <div class="note" id="evTimerNote" hidden>0.25배속으로 시간이 흐른다. 하루 안에 고르지 않으면 무대응으로 처리된다.</div>
     <div class="opts" id="evOpts"></div>
-    <div class="ai-box"><button class="ghost" type="button" id="evAiBtn">✨ 조언자에게 선택지 비교 듣기</button><div class="ai-text" id="evAi" hidden></div></div>
   </div>
 </div>
 
