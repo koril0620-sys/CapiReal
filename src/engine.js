@@ -234,7 +234,7 @@ export function mySegMod() {
   add(contractSegMod()); add(myLine().seg); for (const e of S.effects) add(e.seg);
   return Object.keys(out).length ? out : null;
 }
-export const myAttractMul = () => effMul('meAttract') * S.me.storeMod * (myPolicy().attract || 1) * (myHours().attract || 1);
+export const myAttractMul = () => effMul('meAttract') * S.me.storeMod * (myPolicy().attract || 1) * (myHours().attract || 1) * (S.mpMul || 1);   // mpMul: 멀티플레이 가격 비교 입소문 (혼자 하기는 1)
 export const myCostMul = () => (myPolicy().costMul || 1) * (myLine().costMul || 1);
 // 할인은 겹치지 않는다: 판촉 할인과 맞대응 할인이 같이 걸리면 큰 쪽 하나만 적용
 export const priceCut = () => S.effects.reduce((m, e) => Math.min(m, e.priceMul ?? 1), 1);
@@ -493,8 +493,10 @@ export function setS(v) { S = v; }
 export const ENTRANT_IMG = {};
 export const pauses = new Set(['start']);
 export const D = () => DIFF[S.cfg.diff];
+// 결정 창 시간 제한 (멀티는 시간이 모두에게 같이 흘러서 정지 중 결정이 없다: 늘 제한 시간)
+export const evT = () => (S.players ? TICKS : D().pauseDecide ? null : TICKS);
 export const isPaused = () => pauses.size > 0;
-export const locked = () => isPaused() && !D().pauseDecide;
+export const locked = () => isPaused() && !D().pauseDecide && !(S && S.players);   // 공유 시장은 시간이 모두에게 같이 흘러서 늘 결정할 수 있다
 export const dateOf = g => ({ m: Math.floor(g / DPM) + 1, d: (g % DPM) + 1 });
 export const dateLabel = g => { const t = dateOf(Math.min(g, MONTHS * DPM - 1)); return `${t.m}월 ${t.d}일차`; };
 
@@ -558,7 +560,7 @@ export function rand3() {
 }
 /* 경쟁사 목록: S.rivals[칸] (칸 = 거리에서 내 가게 오른쪽 자리 순서) */
 export const openRivals = () => S.rivals.filter(r => r.state === 'open');
-export const openCount = () => 1 + openRivals().length;
+export const openCount = () => (S.players ? alive().length : 1) + openRivals().length;
 export const rivalById = id => S.rivals.find(r => r.id === id) || (S.gone || []).find(r => r.id === id);
 export const priceOf = r => Math.round(r.base * r.mult / 100) * 100;
 export const shownPrice = r => D().infoDelay ? r.shownP : priceOf(r);
@@ -594,29 +596,45 @@ export const effSum = field => S.effects.reduce((m, e) => m + (e[field] ?? 0), 0
 export const blankMon = () => ({ rev: 0, var: 0, fixed: 0, invest: 0, interest: 0, uM: 0, uR: 0, rvRev: 0, rvVar: 0, shareSum: 0, relSum: 0, nSum: 0, ticks: 0, priceSum: 0, rpSum: 0, emerg: false,
   visitors: 0, buyers: 0, units: 0, meVisit: 0, meBuy: 0, seg: Object.fromEntries(SEGS.map(sg => [sg.key, { visit: 0, buy: 0, all: 0, me: 0 }])) });
 // 경쟁사 가격(여러 곳이면 평균)
-export const rivalPrice = () => { const o = openRivals(); return o.length ? Math.round(avg(o.map(priceOf)) / 100) * 100 : 12000; };
+export const rivalPrice = () => {
+  const o = openRivals().map(priceOf).concat(S.players ? alive().filter(k => k !== S.cur).map(k => pv(k).me.price) : []);   // 멀티: 다른 플레이어 가게도 경쟁사
+  return o.length ? Math.round(avg(o) / 100) * 100 : 12000;
+};
 
-export let hooks = { news() {}, slow() {}, banner() {}, event() {}, end() {}, tip() {}, spawn() {} };
+export let hooks = { news() {}, slow() {}, banner() {}, event() {}, end() {}, tip() {}, spawn() {}, act() {} };
 
-export function news(text, kind = 'info') { S.log.push({ g: S.g, text, kind }); hooks.news(); }
+export function news(text, kind = 'info') {
+  if (S.players && BC) {   // 멀티: 거리 전체 소식은 모든 플레이어 기록에
+    const seen = new Set();
+    for (const k of S.order) { const L = pv(k).log; if (!seen.has(L)) { seen.add(L); L.push({ g: S.g, text, kind }); } }
+  } else S.log.push({ g: S.g, text, kind });
+  hooks.news();
+}
 
+// 플레이어 가게 하나 (시작 포인트·경영 계약 반영)
+export function mkMe(cfg) {
+  const d = DIFF[cfg.diff], al = cfg.alloc || { q: 0, b: 0 };
+  const me = { price: 12000, Q: 5 + (cfg.qStep ?? ALLOC_Q) * al.q, B: 30 + (cfg.bStep ?? ALLOC_B) * al.b, cash: Math.round(30000000 * d.cash), debt: 0, emerg: 0, credit: 1, supplier: 1, supplierUntil: -1, locked: false, everBorrowed: false, profitStreak: 0, costMod: 1, storeMod: 1, remodels: 0, memberUntil: 0, loyal: 0.5, policy: 'balance', hours: 'normal', line: 'standard', lineAt: -99, promoAt: -99, soft: 0, softUsed: false, equity: 0, freeQ: cfg.freeQ === false ? 0 : (cfg.qStep ?? ALLOC_Q) * al.q };
+  let startCash = Math.round(30000000 * d.cash);
+  if (cfg.contract === 'nodebt') { me.cash += 3000000; startCash += 3000000; }
+  if (cfg.contract === 'premium') me.B += 10;
+  return { me, startCash };
+}
 export function newGame(cfg) {
   const d = DIFF[cfg.diff];
-  const al = cfg.alloc || { q: 0, b: 0 };
+  const P0 = mkMe(cfg);
   S = {
     cfg, rs: (cfg.seed >>> 0) || 1, g: 0, tick: 0, dayFrac: 0, dayShare: 0, phase: 2,
-    me: { price: 12000, Q: 5 + (cfg.qStep ?? ALLOC_Q) * al.q, B: 30 + (cfg.bStep ?? ALLOC_B) * al.b, cash: Math.round(30000000 * d.cash), debt: 0, emerg: 0, credit: 1, supplier: 1, supplierUntil: -1, locked: false, everBorrowed: false, profitStreak: 0, costMod: 1, storeMod: 1, remodels: 0, memberUntil: 0, loyal: 0.5, policy: 'balance', hours: 'normal', line: 'standard', lineAt: -99, promoAt: -99, soft: 0, softUsed: false, equity: 0, freeQ: cfg.freeQ === false ? 0 : (cfg.qStep ?? ALLOC_Q) * al.q },
+    me: P0.me,
     rivals: [], gone: [], nextId: 1, tier: 1, entries: [],
     pending: [], mon: blankMon(), months: [], days: [], log: [], decisions: [], attacks: [], event: null,
-    shownRp: 12000, lastLoggedPrice: 12000, ended: null, forced: {}, sched: [], startCash: Math.round(30000000 * d.cash),
+    shownRp: 12000, lastLoggedPrice: 12000, ended: null, forced: {}, sched: [], startCash: P0.startCash,
     rs2: (((cfg.seed >>> 0) || 1) ^ 0x9E3779B9) | 0, rs3: (((cfg.seed >>> 0) || 1) ^ 0x51ED270B) | 0, rs4: (((cfg.seed >>> 0) || 1) ^ 0x2545F491) | 0, rs5: (((cfg.seed >>> 0) || 1) ^ 0x7F4A7C15) | 0, effects: [], say: null,
     carry: {}, buyCarry: {}, dayU: { me: 0, all: 0 },
   };
   // 예전엔 고정이던 것들도 시장 번호에 따라 정한다: 뉴웨이브 첫 능력치, 정기 이벤트 날짜, 새 경쟁사 시기
   const r5 = (a, b) => a + Math.floor(rand5() * (b - a + 1));
   const nwBase = r5(116, 124) * 100;
-  if (cfg.contract === 'nodebt') { S.me.cash += 3000000; S.startCash += 3000000; }
-  if (cfg.contract === 'premium') S.me.B += 10;
   S.startB = S.me.B;
   S.main = mkRival({ name: '뉴웨이브', key: 'newwave', style: 'main', colors: MAIN_COLORS, ceo: CEO(), base: nwBase, floor: nwBase - 1500, cap: nwBase + 2500,
     Q: r5(45, 55) / 10 + d.rvQ, B: r5(25, 35) + d.rvB, cash: r5(40, 50) * 1000000 * BAL.rivalCash, openedAt: 0, loyal: 0.5 });
@@ -670,6 +688,7 @@ export function scheduleExtraEvents() {
 
 /* ---------- 엔진: ¼일 틱 ---------- */
 export function engineTick() {
+  if (S.players) return mpTick();
   const ph = PHASES[S.phase], me = S.me, m = S.mon;
   const open = openRivals(), n = 1 + open.length;
   // 이 거리의 가게들 (0번 = 내 가게)
@@ -735,6 +754,7 @@ export function engineTick() {
 }
 
 export function endDay() {
+  if (S.players) return mpEndDay();
   const me = S.me;
   const n = (S.dayN || TICKS * openCount()) / TICKS, share = S.dayShare / TICKS;
   S.days.push({ g: S.g, share, rel: relShare(share, n), n, cash: me.cash, price: me.price, rp: rivalPrice(), phase: S.phase, att: S.rivals.some(r => r.attackLeft > 0), gp: S.dayGP || 0, u: S.dayU.me });
@@ -780,6 +800,7 @@ export function endDay() {
 
 // 상대 공세가 끝나거나(폐업·자금난 포함) 멈추면 내 맞대응 할인도 같이 끝낸다
 export function endCounter(rv) {
+  if (S.players && !IN) { IN = 1; try { for (const k of S.order) withP(k, () => endCounter(rv)); } finally { IN = 0; } return; }
   const had = S.effects.some(e => e.key === 'counter' && e.who === rv.id);
   S.effects = S.effects.filter(e => !(e.key === 'counter' && e.who === rv.id));
   if (had) news('상대 공세가 끝나 맞대응 할인도 거뒀다.', 'me');
@@ -792,7 +813,8 @@ export function startAttack(rv, mult, days, label, quiet) {
   news(`${iga(rv.name)} '${label}' 공세를 시작했다.`, 'attack');
   hooks.slow(); hooks.tip('attack');
   // ① 공세 대응 카드: 다른 결정 창이 떠 있으면 건너뛴다
-  if (!S.event) { S.event = { key: 'counter', g: S.g, ticksLeft: D().pauseDecide ? null : TICKS, who: rv.id, mult, days, label }; hooks.event(); }
+  const ev = () => { if (!S.event) { S.event = { key: 'counter', g: S.g, ticksLeft: evT(), who: rv.id, mult, days, label }; hooks.event(); } };
+  if (S.players) for (const k of alive()) withP(k, ev); else ev();
 }
 
 export function rivalDecide() {
@@ -842,7 +864,7 @@ export function decideOne(rv, last) {
 
 /* 새 경쟁사: 빈 자리(또는 폐업한 자리)에 공사 → 3일 뒤 개업. 들어올 때마다 경쟁 단계가 오른다 */
 export function constructEntrant(slot) {
-  if (slot == null) { if (S.rivals.length >= MAX_RIVALS) return; slot = S.rivals.length; S.rivals.push(null); }
+  if (slot == null) { if (S.rivals.length >= maxRivals()) return; slot = S.rivals.length; S.rivals.push(null); }
   const present = new Set(S.rivals.filter(r => r && r.state !== 'closed').map(r => r.key));
   let arch = S.entrantPool.find(a => !present.has(a.key));
   if (!arch) arch = ENTRANTS[0];
@@ -876,6 +898,7 @@ export function bankruptRival(rv) {
 }
 
 export function runScheduled(it) {
+  if (S.players && !IN) return mpScheduled(it);
   const me = S.me;
   if (it.kind === 'construct') constructEntrant(it.slot);
   else if (it.kind === 'open') openEntrant(it.slot);
@@ -887,7 +910,7 @@ export function runScheduled(it) {
     rv.cash += 8000000;
   } else if (it.kind === 'pevent') {
     if (S.event) { it.done = false; it.g = S.g + 1; return; }   // 이미 다른 결정이 떠 있으면 하루 미룬다
-    S.event = { key: it.key, g: S.g, ticksLeft: D().pauseDecide ? null : TICKS };
+    S.event = { key: it.key, g: S.g, ticksLeft: evT() };
     hooks.sfx?.('event'); hooks.event();
   } else if (it.kind === 'shock') {
     const sh = SHOCKS[it.key];
@@ -907,7 +930,7 @@ export function runScheduled(it) {
 }
 
 export const canPay = o => o.cost <= 0 || o.cost <= S.me.cash;
-export function resolveEvent(idx, timeout) {
+function resolveEvent_(idx, timeout) {
   if (!S.event) return;
   const ev = PEVENTS[S.event.key];
   // 시간 초과로 기본 선택지가 처리될 때 돈이 모자라면, 낼 수 있는 가장 싼 선택지로 처리
@@ -932,17 +955,25 @@ export function pickPhase(prev) {
 }
 
 export function endMonth() {
-  const me = S.me, m = S.mon, d = D();
+  if (S.players) return mpEndMonth();
+  const pre = monthPre();
+  rivalsMonth();
+  const prev = S.phase;
+  S.phase = S.forced[pre.mNo] != null ? S.forced[pre.mNo] : pickPhase(prev);
+  const { snap, closedNow } = rivalsClose();
+  monthPost(pre, prev, snap, closedNow);
+}
+// 월말 결산 ①: 내 가게 고정비·이자·예금 이자·브랜드 감소·긴급 운전자금
+function monthPre() {
+  const me = S.me, m = S.mon;
   const mNo = S.months.length + 1;
   const myFixed = baseFixed();
   me.cash -= myFixed; m.fixed += myFixed + (m.xFixed || 0);   // 방침·영업시간 고정비는 틱마다 이미 현금에서 나갔다
-  for (const r of openRivals()) r.cash -= FIXED;
   const intr = interestNow();
   me.cash -= intr; m.interest += intr;
   // 무차입 경영: 빚이 없는 동안 월말 현금에 예금 이자
   if (hasC('nodebt') && !me.everBorrowed && me.cash > 0) { const dep = Math.round(me.cash * 0.003); me.cash += dep; m.deposit = (m.deposit || 0) + dep; }
   if (S.g >= (me.memberUntil || 0)) me.B = Math.max(0, me.B - 1.5);
-  for (const r of openRivals()) r.B = Math.max(0, r.B - 1.5);
   if (me.cash < 0) {
     const need = -me.cash; me.emerg += need; me.cash = 0; m.emerg = true;
     if (!me.everBorrowed) { S.borrowedAt = S.g; if (S.cfg.contract === 'nodebt') news('무차입 경영 계약 실패: 긴급 운전자금이 생겼다.', 'bad'); }
@@ -955,15 +986,26 @@ export function endMonth() {
   const share = m.ticks ? m.shareSum / m.ticks : 0, rel = m.ticks ? m.relSum / m.ticks : 0, nAvg = m.ticks ? m.nSum / m.ticks : 2;
   me.profitStreak = (op > 0 && !m.emerg) ? me.profitStreak + 1 : 0;
   if (me.profitStreak >= 3 && me.credit > 0) { me.credit--; me.profitStreak = 0; news(`흑자가 이어져 신용등급이 ${CREDIT[me.credit].g}로 올랐다.`, 'good'); }
-  const prev = S.phase;
-  S.phase = S.forced[mNo] != null ? S.forced[mNo] : pickPhase(prev);
-  // 경쟁사 결산: 현금이 2달 연속 음수이거나 −1,000만(BAL.rivalCloseLine) 아래면 폐업 → 그 자리에 더 강한 가게가 들어온다
+  return { mNo, op, capital, share, rel, nAvg };
+}
+// 월말 결산 ②: 경쟁사 고정비·브랜드 감소
+function rivalsMonth() {
+  for (const r of openRivals()) r.cash -= FIXED;
+  for (const r of openRivals()) r.B = Math.max(0, r.B - 1.5);
+}
+// 경쟁사 결산: 현금이 2달 연속 음수이거나 −1,000만(BAL.rivalCloseLine) 아래면 폐업 → 그 자리에 더 강한 가게가 들어온다
+function rivalsClose() {
   const snap = openRivals().map(r => ({ name: r.name, ceo: r.ceo.name, price: priceOf(r), Q: r.Q, B: r.B, share: r.lastShare ?? 0, cash: r.cash }));
   let closedNow = false;
   for (const r of openRivals()) {
     r.negMonths = r.cash < 0 ? r.negMonths + 1 : 0;
     if (r.negMonths >= 2 || r.cash < BAL.rivalCloseLine) { bankruptRival(r); closedNow = true; }
   }
+  return { snap, closedNow };
+}
+// 월말 결산 ③: 결산 기록 · 계약 보상 · 파산/완주 판정
+function monthPost({ mNo, op, capital, share, rel, nAvg }, prev, snap, closedNow) {
+  const me = S.me, m = S.mon;
   const lead = leadRival() || S.main;
   const row = { m: mNo, rev: m.rev, var: m.var, fixed: m.fixed, invest: m.invest, interest: m.interest, op, cash: me.cash, capital, debt: me.debt + me.emerg,
     share, rel, n: nAvg, rivals: snap, tier: S.tier,
@@ -972,11 +1014,12 @@ export function endMonth() {
     segMix: Object.fromEntries(SEGS.map(sg => [sg.key, m.visitors > 0 ? m.seg[sg.key].visit / m.visitors : 0])), price: m.priceSum / m.ticks, rp: m.rpSum / m.ticks, phase: prev, next: S.phase, margin: capital - bankruptLine(), Q: me.Q, B: me.B, rvQ: lead.Q, rvB: lead.B, emerg: m.emerg };
   row.deposit = m.deposit || 0;
   row.policy = me.policy || 'balance'; row.hours = me.hours || 'normal'; row.line = me.line || 'standard';
+  if (S.players) row.players = mpSnap();
   S.months.push(row);
   contractMilestones(row);
   S.mon = blankMon();
   if (prev !== S.phase) { news(`경기가 '${PHASES[prev].name}'에서 '${PHASES[S.phase].name}'(으)로 바뀌었다.`, 'phase'); hooks.tip('phase'); }
-  if (!closedNow) { if (rel > 0.6) rivalSay('leading'); else if (rel < 0.4) rivalSay('trailing'); }
+  if (!closedNow && !S.players) { if (rel > 0.6) rivalSay('leading'); else if (rel < 0.4) rivalSay('trailing'); }
   // 파산 조건은 하나: 월말 순자산(현금 − 대출 − 긴급 운전자금)이 파산선 아래면 파산
   if (capital < bankruptLine()) return endGame('bankrupt');
   if (mNo >= MONTHS) return endGame('clear');
@@ -1004,17 +1047,17 @@ export function projectedMonth() {
   return { gross, opEst, intr, rev: m.rev };
 }
 
-export function endGame(reason) { S.ended = reason; rivalSay(reason === 'clear' ? 'endClear' : 'endFail'); hooks.end(); }
+export function endGame(reason) { S.ended = reason; if (!S.players) rivalSay(reason === 'clear' ? 'endClear' : 'endFail'); hooks.end(); }
 
 /* ---------- 플레이어 행동 ---------- */
-export function setPrice(v, log) {
+function setPrice_(v, log) {
   S.me.price = clamp(Math.round(v / 100) * 100, 8000, 20000);
   if (log && Math.abs(S.me.price - S.lastLoggedPrice) >= 300) {
     S.decisions.push({ g: S.g, kind: 'price', text: `가격 ${fmtWon(S.lastLoggedPrice)} → ${fmtWon(S.me.price)}` });
     S.lastLoggedPrice = S.me.price;
   }
 }
-export function invest(kind) {
+function invest_(kind) {
   const it = INV[kind], me = S.me;
   if (S.pending.some(p => p.who === 'me' && p.kind === kind)) return '이미 진행 중이다.';
   const blocked = it.block && it.block(me); if (blocked) return blocked;
@@ -1028,7 +1071,7 @@ export function invest(kind) {
   news(`${it.label}에 착수했다. ${delay}일 뒤 효과가 나타난다.`, 'me');
   return null;
 }
-export function borrow() {
+function borrow_() {
   const me = S.me, lim = creditLimit();
   if (me.debt - (me.soft || 0) + 10000000 > lim) return `신용 ${CREDIT[me.credit].g} 한도 ${fmtM(lim)}를 넘는다.`;
   if (!me.everBorrowed) S.borrowedAt = S.g;
@@ -1038,7 +1081,7 @@ export function borrow() {
   news('은행에서 1,000만을 빌렸다.', 'me'); hooks.tip('loan');
   return null;
 }
-export function repay() {
+function repay_() {
   const me = S.me;
   if (me.emerg > 0) {
     const a = Math.min(10000000, me.emerg);
@@ -1060,7 +1103,7 @@ export function interestNow() {
   return (me.debt - soft) * Math.max(0.002, 0.01 + D().rateAdd / 12 + effSum('rate')) + soft * FUNDS.policy.rate + me.emerg * EMERG_RATE;
 }
 // ③ 월초 경영 방침: 한 달에 한 번 (결산 창에서 고른다)
-export function setPolicy(key) {
+function setPolicy_(key) {
   if (!POLICIES[key]) return '없는 방침이다.';
   if (S.me.policy === key) return null;
   S.me.policy = key; S.me.policyM = S.months.length;
@@ -1069,7 +1112,7 @@ export function setPolicy(key) {
   return null;
 }
 // ④ 영업시간·인력
-export function setHours(key) {
+function setHours_(key) {
   if (!HOURS[key]) return '없는 선택이다.';
   if (S.me.hours === key) return null;
   S.me.hours = key;
@@ -1078,7 +1121,7 @@ export function setHours(key) {
   return null;
 }
 // ⑤ 상품 구성
-export function setLine(key) {
+function setLine_(key) {
   const me = S.me;
   if (!LINES[key]) return '없는 구성이다.';
   if (me.line === key) return null;
@@ -1091,7 +1134,7 @@ export function setLine(key) {
 }
 // ② 판촉 행사
 export const promoActive = () => S.effects.find(e => e.promo);
-export function startPromo(key) {
+function startPromo_(key) {
   const me = S.me, pr = PROMOS[key];
   if (!pr) return '없는 행사다.';
   const cur = promoActive(); if (cur) return `'${cur.label.split(' · ')[0]}' 행사가 아직 진행 중이다.`;
@@ -1107,7 +1150,7 @@ export function startPromo(key) {
   return null;
 }
 // ⑥ 자금 조달: 정책자금(저리 대출, 1회) · 투자 유치(지분, 1회)
-export function policyLoan() {
+function policyLoan_() {
   const me = S.me, f = FUNDS.policy;
   if (me.softUsed) return '정책자금은 한 판에 한 번만 받을 수 있다.';
   if (me.credit >= 2) return `신용 ${CREDIT[me.credit].g}로는 정책자금 심사를 통과하지 못한다 (B 이상).`;
@@ -1119,7 +1162,7 @@ export function policyLoan() {
   return null;
 }
 export const equityOffer = () => Math.max(10000000, Math.round((S.me.cash - S.me.debt - S.me.emerg) * 0.25 / 1000000) * 1000000);
-export function raiseEquity() {
+function raiseEquity_() {
   const me = S.me, f = FUNDS.equity;
   if (me.equity) return '투자는 이미 한 번 받았다.';
   if (me.cash - me.debt - me.emerg < 20000000) return '순자산이 2,000만은 넘어야 투자자가 관심을 보인다.';
@@ -1129,6 +1172,26 @@ export function raiseEquity() {
   news(`투자자에게 지분 ${Math.round(f.stake * 100)}%를 넘기고 ${fmtM(amt)}을 받았다. 갚을 필요는 없지만 마지막 기업가치의 ${Math.round(f.stake * 100)}%는 투자자 몫이다.`, 'me');
   return null;
 }
+
+/* 공유 시장의 사장님 화면(S.client): 결정은 내 화면에 먼저 반영하고(바로 보이게) 방장에게도 보낸다.
+   방장 계산이 기준이라, 방장이 거절하면 다음 상태가 덮어쓴다. */
+const remote = (name, fn, args = a => a) => (...a) => {
+  const sent = S && S.client ? args(a) : null;
+  const r = fn(...a);
+  if (sent && (r == null || r === true)) hooks.act?.(name, sent);
+  return r;
+};
+export const setPrice = remote('setPrice', setPrice_);
+export const invest = remote('invest', invest_);
+export const borrow = remote('borrow', borrow_);
+export const repay = remote('repay', repay_);
+export const setPolicy = remote('setPolicy', setPolicy_);
+export const setHours = remote('setHours', setHours_);
+export const setLine = remote('setLine', setLine_);
+export const startPromo = remote('startPromo', startPromo_);
+export const policyLoan = remote('policyLoan', policyLoan_);
+export const raiseEquity = remote('raiseEquity', raiseEquity_);
+export const resolveEvent = remote('resolve', resolveEvent_, a => (a[1] ? null : [a[0], S.event && S.event.key]));
 
 // 결과 화면용: 새 선택지가 실제로 어땠는지 숫자로 돌려준다 (경기·경쟁사 영향도 섞여 있다)
 export function choicesReview() {
@@ -1202,25 +1265,31 @@ export function baselineGain(cfg) {
    코드에 있는 대사·초상화는 저장하지 않고 id·key로 다시 잇는다. */
 export const SAVE_KEY = 'capi.save', SAVE_VER = 1;
 export function snapshot() {
+  if (S.players) stash();
   return JSON.stringify({ v: SAVE_VER, at: Date.now(), S, mainId: S.main.id, pool: S.entrantPool.map(a => a.key) }, function (k, v) {
     if ((k === 'ceo' || k === 'arch') && v && typeof v === 'object') return undefined;   // 월 기록의 ceo(이름 문자열)는 남긴다
     if (this === S && (k === 'entrantPool' || k === 'main')) return undefined;
     return v;
   });
 }
-export function restore(json) {
-  const o = JSON.parse(json);
-  if (!o || o.v !== SAVE_VER || !o.S || !DIFF[o.S.cfg?.diff]) throw new Error('bad save');
-  const s = o.S, arch = key => ENTRANTS.find(a => a.key === key);
+// 저장·전송 때 뺀 대사·초상화·공사 정보를 key로 다시 잇는다
+export function relink(s) {
+  const arch = key => ENTRANTS.find(a => a.key === key);
   const ceoOf = r => {
     if (r.key === 'newwave') return RIVAL_CEO[s.cfg.diff] || RIVAL_CEO.basic;
     const a = arch(r.key); return a ? { name: a.ceo, tag: a.tag, img: ENTRANT_IMG[a.key], lines: a.lines } : RIVAL_CEO.basic;
   };
-  for (const r of [...s.rivals, ...s.gone]) {
+  for (const r of [...s.rivals, ...(s.gone || [])]) {
     if (!r) continue;
     r.ceo = ceoOf(r);
     if (r.state === 'coming') r.arch = arch(r.key);
   }
+}
+export function restore(json) {
+  const o = JSON.parse(json);
+  if (!o || o.v !== SAVE_VER || !o.S || !DIFF[o.S.cfg?.diff]) throw new Error('bad save');
+  const s = o.S, arch = key => ENTRANTS.find(a => a.key === key);
+  relink(s);
   s.entrantPool = (o.pool || []).map(arch).filter(Boolean);
   if (s.entrantPool.length !== ENTRANTS.length) s.entrantPool = [...ENTRANTS];
   s.main = [...s.rivals, ...s.gone].find(r => r && r.id === o.mainId);
@@ -1228,6 +1297,298 @@ export function restore(json) {
   if (s.startB == null) s.startB = 30 + ALLOC_B * ((s.cfg.alloc && s.cfg.alloc.b) || 0) + (s.cfg.contract === 'premium' ? 10 : 0);   // 예전 저장
   if (s.say) s.say.t = 0;   // 말풍선은 다시 띄우지 않는다
   return s;
+}
+
+/* ---------- 멀티플레이: 한 거리에서 같은 손님을 두고 경쟁 (방장 브라우저가 계산) ----------
+   S.players[키] = 플레이어마다 따로 갖는 값(가게·결산·기록·결정 창·효과).
+   S에는 언제나 한 플레이어(S.cur)의 값이 올라와 있고, 화면은 그대로 S.me·S.months를 읽는다.
+   경기·경쟁사·이벤트 일정·난수는 모두가 같이 쓴다. */
+export const PKEYS = ['cfg', 'me', 'mon', 'months', 'days', 'log', 'decisions', 'event', 'effects', 'dayShare', 'dayN', 'dayGP', 'dayU', 'premWarn', 'borrowedAt',
+  'expandBonus', 'startB', 'startCash', 'ended', 'lastLoggedPrice', 'promoHist', 'lastShare', 'baseGain', 'shownRp', 'pq'];
+let BC = 0, IN = 0;   // BC: 거리 전체 소식, IN: 플레이어별로 나눠 도는 중
+const MUTE = new Proxy({}, { get: () => () => {} });   // 화면 주인이 아닌 플레이어 일로는 방장 화면을 건드리지 않는다
+const isMine = p => p.who === 'me';
+function stash() {
+  const P = S.players[S.cur];
+  for (const f of PKEYS) P[f] = S[f];
+  P.pendMe = S.pending.filter(isMine); S.rvPend = S.pending.filter(p => !isMine(p));
+}
+function load(k) {
+  const P = S.players[k];
+  for (const f of PKEYS) S[f] = P[f];
+  S.pending = S.rvPend.concat(P.pendMe || []); S.cur = k;
+}
+export const pv = k => (k === S.cur ? S : S.players[k]);
+export const pendOf = k => (k === S.cur ? S.pending.filter(isMine) : S.players[k].pendMe || []);
+export const rvPendNow = () => S.pending.filter(p => !isMine(p));
+export const alive = () => S.players ? S.order.filter(k => !pv(k).ended) : [];
+export const maxRivals = () => S.players ? clamp(5 - S.order.length, 1, MAX_RIVALS) : MAX_RIVALS;   // 거리의 가게는 5곳까지 (4명이면 뉴웨이브만)
+// 플레이어 k의 자리에서 fn을 돈다. shared면 그 안의 소식도 거리 전체 소식이다
+export function withP(k, fn, shared) {
+  if (!S.players || !S.players[k]) return fn();
+  if (S.client) return k === S.cur ? fn() : undefined;   // 손님 화면은 남의 가게를 계산하지 않는다
+  const b = BC, h = hooks; BC = shared ? 1 : 0;
+  if (k === S.cur) { try { return fn(); } finally { BC = b; } }
+  const prev = S.cur;
+  stash(); load(k); if (k !== S.viewKey && !shared) hooks = MUTE;
+  try { return fn(); } finally { stash(); load(prev); hooks = h; BC = b; }
+}
+const bcast = fn => { const b = BC; BC = 1; try { return fn(); } finally { BC = b; } };
+// 방장이 바뀔 때: 백업에서 복원한 판을 내 자리에서 이어서 계산한다
+export function mpTakeOver(k) {
+  if (!S || !S.players || !S.players[k]) return false;
+  S.client = false;
+  if (S.cur !== k) { stash(); load(k); }
+  S.viewKey = k;
+  return true;
+}
+export const nickOf = k => (S.players[k] && S.players[k].nick) || '플레이어';
+
+export function mpNewGame(cfg, list, viewKey, base = true) {
+  // 등급 기준: 같은 거리에서 모두가 12,000원 그대로 아무것도 안 했을 때 각자의 이익 (같은 시드로 미리 돌려 본다)
+  let gains = null;
+  if (base && cfg.baseline !== false) {
+    const h = hooks; hooks = MUTE;
+    try {
+      mpNewGame(cfg, list, list[0].key, false);
+      let guard = 0; while (!S.over && guard++ < 20000) engineTick();   // 결정 창은 시간이 지나면 기본 선택지로
+      gains = Object.fromEntries(S.order.map(k => [k, withP(k, () => { const v = companyValue(); return v.value - v.investorCut - S.startCash; })]));
+    } finally { hooks = h; }
+  }
+  newGame({ ...cfg, alloc: (list[0] && list[0].alloc) || { q: 0, b: 0 } });
+  const log0 = S.log;
+  S.players = {}; S.order = list.map(p => p.key); S.rvPend = S.pending; S.mDayAll = 0; S.viewKey = viewKey; S.cur = null;
+  for (const p of list) {
+    const pc = { ...S.cfg, alloc: p.alloc || { q: 0, b: 0 }, contract: p.contract || 'none' };
+    const { me, startCash } = mkMe(pc);
+    S.players[p.key] = { nick: p.nick, face: p.face, cfg: pc, me, mon: blankMon(), months: [], days: [], log: log0.map(x => ({ ...x })), decisions: [], event: null, effects: [],
+      dayShare: 0, dayN: 0, dayGP: 0, dayU: { me: 0, all: 0 }, premWarn: false, borrowedAt: null, expandBonus: false, startB: me.B, startCash, ended: null,
+      lastLoggedPrice: 12000, promoHist: [], lastShare: null, baseGain: null, shownRp: S.shownRp, pq: [], pendMe: [] };
+  }
+  if (gains) for (const k of S.order) S.players[k].baseGain = gains[k];
+  load(S.players[viewKey] ? viewKey : S.order[0]);
+  if (!S.players[viewKey]) S.viewKey = S.cur;
+  bcast(() => news(`같은 거리에 ${S.order.map(nickOf).join(', ')}의 가게가 나란히 문을 열었다. 손님은 모두 같은 거리 손님이다.`, 'phase'));
+}
+// 기권·연결 끊김: 그 가게는 문을 닫는다 (손님은 남은 가게들이 나눈다)
+export function mpRetire(k, why = 'quit') {
+  if (!S.players || !S.players[k] || pv(k).ended) return;
+  withP(k, () => { S.ended = why; S.event = null; });
+  bcast(() => news(`${nickOf(k)}의 가게가 문을 닫았다.`, 'rival'));
+  if (!alive().length) S.over = true;
+}
+// 순위판·결산용: 모두에게 보여도 되는 가게 요약
+export function mpSnap() {
+  return S.order.map(k => withP(k, () => {
+    const me = S.me, v = companyValue();
+    return { key: k, nick: nickOf(k), face: S.players[k].face, price: me.price, Q: +me.Q.toFixed(1), B: Math.round(me.B), share: S.lastShare ?? 0,
+      value: v.value - v.investorCut, gain: v.value - v.investorCut - S.startCash, capital: v.capital, ended: S.ended, months: S.months.length };
+  }));
+}
+// 다른 플레이어가 보낸 결정: 방장이 그 플레이어 자리에서 대신 처리한다 (허용된 행동만)
+const ACTS = {
+  setPrice: a => { if (!Number.isFinite(+a[0])) return '가격이 이상하다.'; setPrice(+a[0], a[1] === true); return null; },
+  invest: a => INV[a[0]] ? invest(a[0]) : '없는 투자다.',
+  borrow: () => borrow(), repay: () => repay(),
+  setPolicy: a => setPolicy(String(a[0])), setHours: a => setHours(String(a[0])), setLine: a => setLine(String(a[0])),
+  startPromo: a => startPromo(String(a[0])), policyLoan: () => policyLoan(), raiseEquity: () => raiseEquity(),
+  resolve: a => {
+    const i = a[0] | 0; if (!S.event || (a[1] != null && a[1] !== S.event.key)) return '지난 결정이다.';
+    const ev = PEVENTS[S.event.key]; if (!ev || i < 0 || i >= ev.options.length) return '없는 선택지다.';
+    return resolveEvent(i, false) === false ? '현금이 부족하다.' : null;
+  },
+};
+export const ACT_NAMES = Object.keys(ACTS);
+export function act(k, name, args = []) {
+  if (!S.players || !S.players[k]) return '없는 플레이어다.';
+  if (pv(k).ended) return '이미 끝난 가게다.';
+  if (!Object.prototype.hasOwnProperty.call(ACTS, name)) return '할 수 없는 행동이다.';
+  return withP(k, () => ACTS[name](Array.isArray(args) ? args : []));
+}
+
+function mpTick() {
+  const ph = PHASES[S.phase], open = openRivals(), keys = alive();
+  if (!keys.length) { S.over = true; return; }
+  const view = keys.includes(S.cur) ? S.cur : keys[0];
+  // 이 거리의 가게들: 살아 있는 플레이어 가게 + 문을 연 경쟁사
+  const stores = keys.map(k => withP(k, () => {
+    const me = S.me;
+    return { k, r: null, p: myPrice(), Q: me.Q + (myPolicy().qAdd || 0), B: me.B, mod: myAttractMul(), seg: mySegMod(), style: 'me', L: me.loyal * (me.memberUntil > S.g ? 1.5 : 1) };
+  })).concat(open.map(r => ({ k: null, r, p: priceOf(r), Q: r.Q, B: r.B, mod: 1, style: r.style, L: r.loyal })));
+  const n = stores.length, np = keys.length;
+  const avgP = stores.reduce((s, x) => s + x.p, 0) / n;
+  const tf = clamp(Math.pow(REF / avgP, 0.6), 0.5, 1.5);
+  const { dem, mix, shockCost } = withP(view, () => ({ dem: effMul('demand'), mix: segMix(), shockCost: effMul('cost') }));   // 외부 충격은 모두에게 같다
+  const visitUnits = BASE * TRAFFIC[S.phase] * (0.94 + rand() * 0.12) / TICKS * dem * marketSize(n) / CONV_BASE;
+  const conv = clamp(CONV_BASE * CONV[S.phase] * tf, 0.05, 1), basket = BASKET[S.phase];
+  const G = UPC * marketSize(n);
+  S.groupSize = G;
+  const probs = SEGS.map(sg => segProbs(sg, stores, ph));
+  const units = stores.map(() => 0), visit = stores.map(() => 0), buys = stores.map(() => 0);
+  const segT = SEGS.map(() => ({ visit: 0, buy: 0, all: 0 })), segMe = stores.map(() => SEGS.map(() => 0));
+  const spawn = [];
+  SEGS.forEach((sg, k) => {
+    const exp = visitUnits * mix[k] / G, pr = probs[k];
+    stores.forEach((st, i) => {
+      const key = (st.r ? st.r.id : 'p' + st.k) + ':' + k;
+      S.carry[key] = (S.carry[key] ?? rand4()) + exp * pr[i] * (0.85 + 0.3 * rand4());
+      while (S.carry[key] >= 1) {
+        S.carry[key] -= 1;
+        S.buyCarry[key] = (S.buyCarry[key] ?? rand4()) + conv;
+        const buy = S.buyCarry[key] >= 1; if (buy) S.buyCarry[key] -= 1;
+        const u = buy ? G * basket : 0;
+        visit[i] += G; units[i] += u; if (buy) buys[i]++;
+        segT[k].visit += G; if (buy) { segT[k].buy += G; segT[k].all += u; segMe[i][k] += u; }
+        spawn.push({ t: st.r ? S.rivals.indexOf(st.r) : st.k === S.viewKey ? 'me' : 'p:' + st.k, buy, seg: k });
+      }
+    });
+  });
+  const total = units.reduce((s, u) => s + u, 0);
+  const shareOf = i => total > 0 ? units[i] / total : 1 / n;
+  const visAll = visit.reduce((s, v) => s + v, 0), buyAll = buys.reduce((s, v) => s + v, 0) * G;
+  S.mDayAll = (S.mDayAll || 0) + total;
+  // 경쟁사 장부
+  let rvVar = 0;
+  stores.forEach((st, i) => {
+    if (!st.r) return;
+    const r = st.r, u = units[i], c = unitCost(r.Q) * r.costMod * shockCost;
+    r.cash += u * (st.p - c); r.dayShare += shareOf(i); r.dayU += u;
+    r.lastShare = S.mDayAll > 0 ? r.dayU / S.mDayAll : 1 / n;
+    rvVar += u * c;
+  });
+  // 플레이어 장부: 각자 자리에서
+  for (let i = 0; i < np; i++) {
+    const st = stores[i];
+    withP(st.k, () => {
+      const me = S.me, m = S.mon, myP = st.p, uM = units[i], sM = shareOf(i);
+      const shockCostMe = me.locked ? effMul('cost', e => e.key !== 'rawUp' && e.key !== 'fxUp') : effMul('cost');
+      const cM = unitCost(me.Q - me.freeQ) * me.supplier * me.costMod * shockCostMe * myCostMul() * effMul('unitMul');
+      me.cash += uM * (myP - cM); S.dayGP = (S.dayGP || 0) + uM * (myP - cM);
+      const xf = extraFixedRate() / (DPM * TICKS); me.cash -= xf; m.xFixed = (m.xFixed || 0) + xf;
+      S.dayU.all += total; S.dayU.me += uM;
+      const oU = total - uM, oRev = stores.reduce((s, x, j) => (j === i ? s : s + units[j] * x.p), 0);
+      m.rev += uM * myP; m.var += uM * cM; m.uM += uM; m.uR += oU; m.rvRev += oRev; m.rvVar += rvVar;
+      m.visitors += visAll; m.buyers += buyAll; m.units += total; m.meVisit += visit[i]; m.meBuy += buys[i] * G;
+      SEGS.forEach((sg, k) => { const sm = m.seg[sg.key]; sm.visit += segT[k].visit; sm.buy += segT[k].buy; sm.all += segT[k].all; sm.me += segMe[i][k]; });
+      m.shareSum += sM; m.relSum += relShare(sM, n); m.nSum += n; m.ticks++; m.priceSum += myP;
+      m.rpSum += oU > 0 ? oRev / oU : (n > 1 ? (avgP * n - myP) / (n - 1) : myP);
+      S.dayShare += sM; S.lastShare = S.dayU.all > 0 ? S.dayU.me / S.dayU.all : sM; S.dayN = (S.dayN || 0) + n;
+    });
+  }
+  hooks.spawn(spawn);
+  for (const k of keys) withP(k, () => {
+    if (S.event && S.event.ticksLeft != null) { S.event.ticksLeft--; if (S.event.ticksLeft <= 0) resolveEvent(PEVENTS[S.event.key].def, true); }
+  });
+  S.tick++;
+  if (S.tick >= TICKS) { S.tick = 0; endDay(); }
+}
+
+function mpEndDay() {
+  const keys = alive(), opn = openRivals(), dayAll = S.mDayAll || 0;
+  for (const k of keys) withP(k, () => {
+    const me = S.me, n = (S.dayN || TICKS * openCount()) / TICKS, share = S.dayShare / TICKS;
+    S.days.push({ g: S.g, share, rel: relShare(share, n), n, cash: me.cash, price: me.price, rp: rivalPrice(), phase: S.phase, att: S.rivals.some(r => r.attackLeft > 0), gp: S.dayGP || 0, u: S.dayU.me });
+    S.dayShare = 0; S.dayN = 0; S.dayGP = 0;
+    if (dayAll > 0) me.loyal = me.loyal * (me.memberUntil > S.g ? 0.96 : 0.9) + 0.1 * S.dayU.me / dayAll;
+    S.dayU = { me: 0, all: 0 };
+  });
+  // 단골 비중은 거리 전체에서 합이 1
+  if (dayAll > 0) {
+    for (const r of opn) r.loyal = r.loyal * 0.9 + 0.1 * r.dayU / dayAll;
+    const t = keys.reduce((a, k) => a + pv(k).me.loyal, 0) + opn.reduce((a, r) => a + r.loyal, 0);
+    if (t > 0) { for (const k of keys) pv(k).me.loyal /= t; for (const r of opn) r.loyal /= t; }
+  }
+  S.mDayAll = 0;
+  bcast(() => {
+    for (const rv of S.rivals) {
+      if (!rv || rv.state !== 'open') continue;
+      rv.lastDayShare = rv.dayShare / TICKS; rv.dayShare = 0; rv.dayU = 0;
+      rv.hist = (rv.hist || []).concat(rv.lastDayShare).slice(-3);
+      rv.shownP = priceOf(rv);
+      if (rv.attackLeft > 0) { rv.attackLeft--; if (rv.attackLeft === 0) { rv.mult = 1; news(`${rv.name}의 할인 공세가 끝났다.`, 'rival'); endCounter(rv); } }
+      if (rv.cooldown > 0) rv.cooldown--;
+    }
+  });
+  for (const k of keys) withP(k, () => {
+    const me = S.me;
+    S.shownRp = rivalPrice();
+    if (hasC('premium') && openCount() > 1 && myPrice() < rivalPrice()) {
+      me.B = Math.max(0, me.B - 0.4);
+      if (!S.premWarn) { S.premWarn = true; news('프리미엄 브랜드 계약: 경쟁사보다 싸게 팔아 고급 이미지가 깎이고 있다 (하루 브랜드 −0.4).', 'bad'); }
+    } else S.premWarn = false;
+  });
+  S.shownRp = rivalPrice();
+  S.g++;
+  bcast(() => {
+    for (const p of S.pending.filter(p => !isMine(p) && p.at <= S.g)) {
+      const rv = rivalById(p.who); if (!rv || rv.state !== 'open') continue;
+      if (p.kind === 'q') rv.Q = Math.min(10, rv.Q + 1); else rv.B += brandGain(rv.B, 12);
+      news(`${rv.name}의 ${p.kind === 'q' ? '설비 개선이 끝나 품질이 올랐다' : '광고가 효과를 내기 시작했다'}.`, 'rival');
+    }
+    S.pending = S.pending.filter(p => isMine(p) || p.at > S.g);
+  });
+  for (const k of S.order) withP(k, () => {
+    const me = S.me;
+    if (me.supplierUntil >= 0 && S.g >= me.supplierUntil) { me.supplier = 1; me.supplierUntil = -1; if (!S.ended) news('원자재 단가가 이전 수준으로 돌아왔다.'); }
+    for (const e of S.effects.filter(e => e.until <= S.g)) if (!S.ended) news(`'${e.label.split(' · ')[0]}' 영향이 끝났다.`);
+    S.effects = S.effects.filter(e => e.until > S.g);
+    for (const p of S.pending.filter(p => isMine(p) && p.at <= S.g)) { INV[p.kind].apply(me); news(`${INV[p.kind].label} 효과가 나타났다. ${INV[p.kind].effect}.`, 'good'); }
+    S.pending = S.pending.filter(p => !isMine(p) || p.at > S.g);
+  });
+  if (S.g % DPM === 0) { endMonth(); if (S.over) return; }
+  if (S.g % D().rivalEvery === 0) {
+    // 경쟁사는 지금 가장 잘나가는 플레이어 가게를 보고 움직인다
+    const lead = alive().reduce((b, k) => { const d = pv(k).days, s = d.length ? d[d.length - 1].share : 0; return !b || s > b.s ? { k, s } : b; }, null);
+    if (lead) withP(lead.k, rivalDecide, true);
+  }
+  for (const it of S.sched) if (!it.done && it.g === S.g) { it.done = true; runScheduled(it); }
+  for (const k of alive()) withP(k, () => {
+    if (!S.event && S.pq && S.pq.length) { S.event = { key: S.pq.shift(), g: S.g, ticksLeft: evT() }; hooks.sfx?.('event'); hooks.event(); }
+  });
+  hooks.day?.();
+}
+
+function mpEndMonth() {
+  const keys = alive(), pre = {};
+  for (const k of keys) withP(k, () => { pre[k] = monthPre(); });
+  rivalsMonth();
+  const prev = S.phase, mNo = S.g / DPM;
+  S.phase = S.forced[mNo] != null ? S.forced[mNo] : pickPhase(prev);
+  const { snap, closedNow } = bcast(rivalsClose);
+  for (const k of keys) withP(k, () => monthPost(pre[k], prev, snap, closedNow));
+  if (!alive().length) S.over = true;
+}
+
+function mpScheduled(it) {
+  const keys = alive();
+  if (it.kind === 'pevent') {
+    for (const k of keys) withP(k, () => {
+      if (S.event) (S.pq = S.pq || []).push(it.key);   // 다른 결정 창이 떠 있으면 그 사람만 다음 날로
+      else { S.event = { key: it.key, g: S.g, ticksLeft: evT() }; hooks.sfx?.('event'); hooks.event(); }
+    });
+  } else if (it.kind === 'material') {
+    for (const k of keys) withP(k, () => {
+      const me = S.me;
+      if (!me.locked && me.supplierUntil < 0) { me.supplier = 0.95; me.supplierUntil = S.g + 5; news('원자재 가격이 잠시 내렸다. 5일간 원가 −5%.', 'good'); }
+      else news('원자재 가격이 내렸지만 계약 조건 때문에 영향이 없다.');
+    });
+  } else if (it.kind === 'shock') {
+    const sh = SHOCKS[it.key];
+    for (const k of S.order) withP(k, () => addEffect({ key: it.key, label: sh.label, demand: sh.demand, cost: sh.cost, rate: sh.rate, mix: sh.mix, days: sh.days }));
+    const next = Math.floor(S.g / DPM) + 1; if (sh.phase != null && S.forced[next] == null) S.forced[next] = sh.phase;
+    bcast(() => news(`[경제 뉴스] ${sh.title}. ${sh.body}`, 'phase'));
+    hooks.toast?.(`📰 ${sh.title} — ${sh.label.split(' · ')[1] || ''}`); hooks.sfx?.('shock');
+  } else if (it.kind === 'review') {
+    // 거리에서 품질이 가장 높은 가게(플레이어·경쟁사 모두)에 좋은 리뷰가 붙는다
+    let best = null;
+    for (const k of keys) { const me = pv(k).me; if (!best || me.Q > best.Q) best = { Q: me.Q, k, name: nickOf(k) + '네 가게' }; }
+    for (const r of openRivals()) if (!best || r.Q > best.Q) best = { Q: r.Q, r, name: r.name };
+    if (!best) return;
+    if (best.k) pv(best.k).me.B += 5; else best.r.B += 5;
+    bcast(() => news(`온라인 리뷰가 퍼졌다: "${best.name} 물건이 낫다." 브랜드 +5.`, 'rival'));
+  } else {
+    IN = 1; try { bcast(() => runScheduled(it)); } finally { IN = 0; }
+  }
 }
 
 /* ---------- 시뮬레이션 훅 (검증용) ---------- */

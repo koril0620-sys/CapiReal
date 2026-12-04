@@ -388,6 +388,56 @@ footer{color:var(--muted);font-size:12px;max-width:1180px;margin:4px auto 0}
 .stepper button{padding:4px 12px;font-size:16px;line-height:1}
 .stepper button:disabled{opacity:.35;cursor:not-allowed}
 .stepper .num{min-width:2ch;text-align:center;font-size:18px;color:var(--me)}
+.me-side{display:inline-flex;align-items:center;gap:10px}
+.mp-resume{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;background:var(--me-soft);border:1px solid rgba(240,180,76,.5);border-radius:12px;padding:10px 14px}
+.mp-rumor{color:var(--fg)}
+.mp-rumor b.up{color:var(--good)} .mp-rumor b.down{color:var(--bad)}
+.rank-row .idle{color:var(--warn);font-size:11px;margin-left:4px}
+#mpQuit.armed{color:var(--bad)}
+#raHint:empty{display:none}
+.me-chip[role=button]{cursor:pointer}
+/* 도발 한마디 · 말풍선 */
+.taunt-bar{display:grid;gap:8px;margin-top:10px;padding:10px 12px;background:var(--panel-2);border:1px solid var(--line);border-radius:12px}
+.taunt-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:13px}
+.taunt-head select{flex:1 1 120px;min-width:0;background:var(--panel);color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:4px 8px;font-size:12.5px}
+#tauntBody{display:grid;gap:8px}
+#tauntBody[hidden]{display:none}
+.taunt-lines{display:flex;flex-wrap:wrap;gap:6px}
+.taunt-btn{background:var(--panel);border:1px solid var(--line);border-radius:14px 14px 14px 4px;padding:5px 10px;font-size:12.5px;text-align:left;line-height:1.35}
+.taunt-btn:hover:not(:disabled){border-color:var(--me);color:var(--me)}
+.taunt-emos{display:flex;gap:4px;flex-wrap:wrap}
+.taunt-emo{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:2px 8px;font-size:16px;line-height:1.3}
+.taunt-btn:disabled,.taunt-emo:disabled{opacity:.4;cursor:wait}
+.taunt-bar .note{font-size:11.5px}
+.mp-card .taunt-bar{padding:8px 10px}
+.say-bubble{position:relative;display:inline-block;justify-self:start;max-width:100%;background:#f4f1ea;color:#1b1f2a;border-radius:10px;padding:3px 9px;font-size:12px;font-weight:600;line-height:1.35;margin-top:4px;animation:sayIn .18s ease-out;word-break:keep-all}
+.say-bubble::before{content:'';position:absolute;left:10px;top:-5px;border:5px solid transparent;border-top:0;border-bottom-color:#f4f1ea}
+.say-bubble.to-me{background:var(--me);color:#1b1f2a}
+.say-bubble.to-me::before{border-bottom-color:var(--me)}
+.say-bubble.emote{font-size:18px;padding:0 8px;background:transparent}
+.say-bubble.emote::before{display:none}
+.say-bubble.in-rank{grid-column:2 / -1;margin-top:0}
+.rank-row.pickable{cursor:pointer;border-radius:6px}
+.rank-row.pickable:hover{background:rgba(255,255,255,.04)}
+.rank-row.picked{outline:1px solid var(--me);outline-offset:1px}
+@keyframes sayIn{from{transform:translateY(3px) scale(.96);opacity:0}to{transform:none;opacity:1}}
+.taunt-feed{position:absolute;left:8px;top:8px;z-index:5;display:grid;gap:4px;justify-items:start;pointer-events:none;max-width:calc(100% - 16px)}
+.tf-item{display:flex;align-items:center;gap:6px;background:rgba(14,18,28,.86);border:1px solid var(--line);border-radius:999px;padding:3px 10px 3px 3px;font-size:12.5px;animation:sayIn .18s ease-out}
+.tf-item img{width:22px;height:22px;image-rendering:pixelated;border-radius:50%}
+.tf-item b{color:var(--rival);font-weight:600}
+.tf-item.mine b{color:var(--me)}
+.tf-item.to-me{border-color:var(--me)}
+/* 프로필 사진 꾸미기 */
+.face-sheet{width:min(560px,100%)}
+.face-edit{display:grid;grid-template-columns:auto minmax(0,1fr);gap:16px;align-items:start}
+@media (max-width:480px){.face-edit{grid-template-columns:minmax(0,1fr)}}
+#faceBig{width:112px;height:112px;image-rendering:pixelated;border-radius:16px;border:1px solid var(--line)}
+.face-rows{display:grid;gap:4px}
+.face-row{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:6px}
+.face-sw{width:28px;height:28px;border-radius:8px;border:2px solid transparent;padding:0}
+.face-opt{padding:2px;border-radius:8px;border:2px solid transparent;background:var(--panel)}
+.face-opt img{display:block;width:32px;height:32px;image-rendering:pixelated;border-radius:6px}
+.face-sw[aria-pressed=true],.face-opt[aria-pressed=true]{border-color:var(--me);box-shadow:0 0 0 2px rgba(240,180,76,.25)}
 .sound-panel{position:absolute;right:0;top:calc(100% + 6px);z-index:60;min-width:200px;display:grid;gap:8px;padding:10px 12px;background:var(--panel);border:1px solid var(--line);border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,.4)}
 .sound-vol{display:grid;grid-template-columns:auto 1fr auto;gap:8px;align-items:center;font-size:12.5px;color:var(--muted)}
 </style>
@@ -396,7 +446,7 @@ footer{color:var(--muted);font-size:12px;max-width:1180px;margin:4px auto 0}
 <div class="app">
   <header class="top">
     <div class="keybar kbd-help" aria-label="단축키"><b>단축키</b><span title="정지·재개"><kbd>Space</kbd> 정지</span><span title="1×·2×·4×"><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> 배속</span><span title="판매가 ±100원"><kbd>←</kbd><kbd>→</kbd> 가격</span><span><kbd>L</kbd> 장부</span><span title="결산 창에서 다음 달로"><kbd>Enter</kbd> 결산 넘기기</span></div>
-    <div class="brand"><b>캐피리얼</b><span>실시간 상점가 · 12개월</span><span class="me-chip" id="meChip" hidden><img id="meChipImg" alt="" width="18" height="18"><b id="meChipName"></b> 사장</span></div>
+    <div class="brand"><b>캐피리얼</b><span>실시간 상점가 · 12개월</span><span class="me-chip" id="meChip" role="button" tabindex="0" title="프로필 사진 바꾸기" hidden><img id="meChipImg" alt="" width="18" height="18"><b id="meChipName"></b> 사장</span></div>
     <div class="clock">
       <span class="date" id="dateLabel">1월 1일차</span>
       <span class="dn day" id="dnChip">낮</span>
@@ -432,6 +482,7 @@ footer{color:var(--muted);font-size:12px;max-width:1180px;margin:4px auto 0}
   <main class="grid">
     <section class="stage">
       <div class="scene-wrap">
+        <div class="taunt-feed" id="tauntFeed" aria-live="polite"></div>
         <canvas id="scene" width="768" height="352" aria-label="상점가 장면: 맨 왼쪽이 내 가게, 오른쪽이 경쟁사들"></canvas>
         <div class="veil" id="veil" hidden><div>일시정지<small id="veilNote">Space 또는 정지 버튼으로 재개</small></div></div>
       </div>
@@ -468,7 +519,11 @@ footer{color:var(--muted);font-size:12px;max-width:1180px;margin:4px auto 0}
       <div class="card mp-card" id="mpCard" hidden>
         <h3>같은 시장 순위 <span class="pill good">방 <span id="mpCode"></span></span></h3>
         <div class="rank-list" id="mpRank"></div>
-        <div class="note">기업가치 순 · 하루마다 갱신. 월말 결산은 모두 그 달 말에 닿아야 넘어간다.</div>
+        <div class="note mp-rumor" id="mpRumor" hidden></div>
+        <div class="note" id="mpSpread" hidden></div>
+        <div id="mpTauntSlot"></div>
+        <div class="note">한 거리에서 같은 손님을 나눠 갖는다 · 기업가치 순. 월말 결산은 다 같이 확인할 때까지 시간이 멈춘다 (최대 90초).</div>
+        <div class="row-end"><button class="link-btn" type="button" id="mpQuit">기권하고 나가기</button></div>
       </div>
       <div class="card" id="cashCard">
         <div class="stat"><span class="lbl">현금</span><span class="pill" id="erosion" title="월말 순자산이 이 선 아래면 파산">파산선 −2,000만</span></div>
@@ -558,7 +613,7 @@ footer{color:var(--muted);font-size:12px;max-width:1180px;margin:4px auto 0}
       <button type="button" class="mode-card multi" id="modeMulti">
         <svg viewBox="0 0 32 20" class="mode-ico" aria-hidden="true"><rect x="1" y="7" width="9" height="12" fill="#6e4b33"/><rect x="2" y="8" width="7" height="3" fill="#f0b44c"/><rect x="11.5" y="7" width="9" height="12" fill="#3b3a68"/><rect x="12.5" y="8" width="7" height="3" fill="#a495ff"/><rect x="22" y="7" width="9" height="12" fill="#24504d"/><rect x="23" y="8" width="7" height="3" fill="#4cc9b0"/><rect x="4" y="14" width="3" height="5" fill="#1a1f2b"/><rect x="14.5" y="14" width="3" height="5" fill="#1a1f2b"/><rect x="25" y="14" width="3" height="5" fill="#1a1f2b"/></svg>
         <b>멀티플레이 · 같은 시장 대결</b>
-        <small>방 코드로 친구들과 모여 같은 시장에서 동시에 시작한다. 경기·이벤트·경쟁사가 모두 같고, 12개월 뒤 기업가치로 순위를 겨룬다.</small>
+        <small>방 코드로 친구들과 모여 한 거리에 가게를 연다. 같은 손님을 두고 동시에 경쟁하고, 12개월 뒤 기업가치로 순위를 겨룬다.</small>
         <span class="mode-go">로비로 → <i class="pill warn" id="modeMultiPill">미리보기</i></span>
       </button>
     </div>
@@ -572,9 +627,10 @@ footer{color:var(--muted);font-size:12px;max-width:1180px;margin:4px auto 0}
 <!-- 멀티플레이 로비 -->
 <div class="overlay" id="lobbyScreen" hidden>
   <div class="sheet" style="width:min(980px,100%)">
-    <div class="sheet-top"><button class="link-btn" type="button" id="lobbyBack">← 모드 선택</button><div class="me-mini" id="lobbyMe"></div></div>
-    <div><h2>멀티플레이 · 같은 시장 대결</h2><p class="hero-sub">모두 같은 시장 번호로 동시에 시작해서 각자 자기 거리에서 영업한다. 경기 흐름·이벤트·새 경쟁사 순서가 똑같으니, 차이를 만드는 건 내 결정뿐이다.</p></div>
+    <div class="sheet-top"><button class="link-btn" type="button" id="lobbyBack">← 모드 선택</button><span class="me-side"><div class="me-mini" id="lobbyMe"></div><button class="link-btn" type="button" id="lobbyFace">프로필 사진</button></span></div>
+    <div><h2>멀티플레이 · 같은 시장 대결</h2><p class="hero-sub">한 거리에 모두의 가게가 나란히 선다. 같은 손님을 두고 뉴웨이브와 서로를 상대로 경쟁한다. 내가 값을 내리면 옆 가게 손님이 내 가게로 온다. 시간도 월말 결산도 모두 같이 흐른다.</p></div>
     <div class="preview-note" id="lobbyNote">디자인 미리보기 · 아래 공개 방과 참가자는 예시다.</div>
+    <div class="resume mp-resume" id="mpResumeBox" hidden><div><b>진행 중인 멀티 판이 있다</b><div class="note" id="mpResumeInfo"></div></div><div class="row-end"><button class="ghost" type="button" id="mpResumeDrop">버리기</button><button class="primary" type="button" id="mpResumeGo">다시 들어가기</button></div></div>
     <div class="lobby-grid">
       <section class="lobby-card">
         <h3>방 만들기</h3>
@@ -587,6 +643,8 @@ footer{color:var(--muted);font-size:12px;max-width:1180px;margin:4px auto 0}
         <div class="field-label">시장</div>
         <div class="chips" id="rmMarket"></div>
         <input class="text-in num-in" id="rmSeed" inputmode="numeric" maxlength="6" value="1024" hidden aria-label="시장 번호 (숫자만)">
+        <div class="field-label">배속</div>
+        <div class="chips" id="rmSpeed"></div>
         <label class="check"><input type="checkbox" id="rmPublic" checked> 공개 방 목록에 보이기</label>
         <button class="primary" type="button" id="rmCreate">방 만들기</button>
         <div class="note" id="rmMsg"></div>
@@ -610,7 +668,7 @@ footer{color:var(--muted);font-size:12px;max-width:1180px;margin:4px auto 0}
 <!-- 대기실 -->
 <div class="overlay" id="roomScreen" hidden>
   <div class="sheet" style="width:min(1000px,100%)">
-    <div class="sheet-top"><button class="link-btn" type="button" id="roomLeave">← 방 나가기</button><div class="me-mini" id="roomMe"></div></div>
+    <div class="sheet-top"><button class="link-btn" type="button" id="roomLeave">← 방 나가기</button><span class="me-side"><div class="me-mini" id="roomMe"></div><button class="link-btn" type="button" id="roomFace">프로필 사진</button></span></div>
     <div class="room-head">
       <div><div class="note" id="roomStatus">대기 중</div><h2 id="roomTitle">방 이름</h2></div>
       <div class="room-code-box"><span class="note">방 코드</span><b class="room-code" id="roomCode">ABC123</b><button class="ghost" type="button" id="roomCopy">코드 복사</button></div>
@@ -620,6 +678,7 @@ footer{color:var(--muted);font-size:12px;max-width:1180px;margin:4px auto 0}
       <section>
         <h4>참가자</h4>
         <div class="players" id="players"></div>
+        <div id="roomTauntSlot"></div>
       </section>
       <section class="room-side">
         <div class="lobby-card">
@@ -634,6 +693,7 @@ footer{color:var(--muted);font-size:12px;max-width:1180px;margin:4px auto 0}
             <span>품질</span><button type="button" class="ghost" id="raQm" aria-label="품질 빼기">−</button><b class="num" id="raQ">5</b><button type="button" class="ghost" id="raQp" aria-label="품질 더하기">+</button>
             <span>브랜드</span><button type="button" class="ghost" id="raBm" aria-label="브랜드 빼기">−</button><b class="num" id="raB">5</b><button type="button" class="ghost" id="raBp" aria-label="브랜드 더하기">+</button>
           </div>
+          <div class="note" id="raHint"></div>
           <button class="primary" type="button" id="roomReady">준비 완료</button>
         </div>
         <div class="lobby-card rank-preview">
@@ -731,7 +791,7 @@ footer{color:var(--muted);font-size:12px;max-width:1180px;margin:4px auto 0}
 <div class="overlay" id="report" hidden>
   <div class="sheet" style="width:min(900px,100%)">
     <div class="result-head"><div class="grade" id="rpGrade">B</div><div style="display:grid;gap:4px;min-width:0"><h2 id="rpTitle">12개월 생존</h2><div class="note" id="rpSub"></div></div></div>
-    <div class="mp-result" id="rpMpWrap" hidden><h4 id="rpMpTitle">같은 시장 순위</h4><div class="rank-list" id="rpMpRank"></div><div class="note" id="rpMpNote"></div></div>
+    <div class="mp-result" id="rpMpWrap" hidden><h4 id="rpMpTitle">같은 시장 순위</h4><div class="rank-list" id="rpMpRank"></div><div class="note" id="rpMpNote"></div><div id="rpTauntSlot"></div></div>
     <div class="edge-box" id="rpEdge"></div>
     <div><h4>한 판의 흐름</h4><svg class="chart" id="rpChart" viewBox="0 0 680 318" role="img" aria-label="월별 순자산과 점유율"></svg></div>
     <div><h4>눈에 띄는 기록</h4><ul class="facts" id="rpFacts"></ul></div>
@@ -743,6 +803,35 @@ footer{color:var(--muted);font-size:12px;max-width:1180px;margin:4px auto 0}
   </div>
 </div>
 <div id="toast" aria-live="polite"></div>
+
+<!-- 도발 한마디 막대: 대기실·게임 중 순위 카드·결과 화면 중 보이는 자리로 옮겨 다닌다 -->
+<div class="taunt-bar" id="tauntBar" hidden>
+  <div class="taunt-head"><b>한마디</b><select id="tauntTo" aria-label="받는 사람"></select><button class="link-btn" type="button" id="tauntMuteOne" hidden>이 사람 조용히</button><button class="link-btn" type="button" id="tauntMute">한마디 끄기</button></div>
+  <div id="tauntBody">
+    <div class="taunt-lines" id="tauntLines"></div>
+    <div class="taunt-emos" id="tauntEmotes"></div>
+    <div class="note" id="tauntNote"></div>
+  </div>
+</div>
+
+<!-- 프로필 사진 꾸미기 -->
+<div class="overlay" id="faceScreen" hidden>
+  <div class="sheet face-sheet">
+    <h2>프로필 사진</h2>
+    <div class="face-edit">
+      <img id="faceBig" alt="미리보기" width="112" height="112">
+      <div class="face-rows">
+        <div class="field-label">배경</div><div class="face-row" id="faceBg"></div>
+        <div class="field-label">머리색</div><div class="face-row" id="faceHair"></div>
+        <div class="field-label">옷</div><div class="face-row" id="faceShirt"></div>
+        <div class="field-label">머리 모양</div><div class="face-row" id="faceStyle"></div>
+        <div class="field-label">소품</div><div class="face-row" id="faceAcc"></div>
+      </div>
+    </div>
+    <div class="note">멀티플레이에서 대기실·순위판·말풍선에 이 얼굴이 보인다. 이 브라우저에만 저장된다.</div>
+    <div class="row-end"><button class="link-btn" type="button" id="faceReset">닉네임 기본 얼굴</button><button class="ghost" type="button" id="faceRandom">무작위</button><button class="ghost" type="button" id="faceCancel">취소</button><button class="primary" type="button" id="faceSave">저장</button></div>
+  </div>
+</div>
 
 <script type="module" src="/src/main.js"></script>
 </body>

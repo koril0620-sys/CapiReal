@@ -2,9 +2,10 @@
 import {
   ADVISORS, BAL, ALLOC_B, ALLOC_Q, BANKRUPT_LINE, BASE, BASKET, CEO, CONTRACTS, CONV, CONV_BASE, CREDIT, D, DIFF, DPM, EMERG_LIMIT, EMERG_RATE, ENTRANTS, ENTRANT_IMG, ESC, FIXED, INV, MAIN_COLORS, MAX_RIVALS, MONTHS, PEVENTS, PHASES, RANDOM_EVENT_KEYS, REF, RIVAL_CEO, S, SAVE_KEY, SAVE_VER, SEC_DAY, SEGS, SEG_MIX, SHOCKS, TICKS, TRAFFIC, TRANS, UPC, addEffect, attract, avg, bankruptLine, bankruptRival, blankMon, borrow, canPay, clamp, companyValue, constructEntrant, contractAlive, contractMilestones, contractSegMod, creditLimit, dateLabel, dateOf, decideOne, effMul, effSum, endDay, endGame, endMonth, engineTick, evaluate, fixedCost, fmtM, fmtS, fmtWon, hasC, hooks, iga, inRecession, invCost, invDelay, invest, isPaused, josa, leadRival, locked, man, marketSize, mkEntrant, mkRival, newGame, news, openCount, openEntrant, openRivals, pauses, pct, pickPhase, priceOf, projectedMonth, rand, rand2, rand3, rand4, rand5, relShare, repay, resolveEvent, restore, rivalById, rivalDecide, rivalPrice, rivalSay, runScheduled, scheduleExtraEvents, segMix, segProbs, setPrice, setS, shownPrice, simulate, snapshot, startAttack, unitCost, worsenCredit,
 } from './engine.js';
-import { GATE_WAIT_MS, RoomSession, makeCode, startCheck, waitingFor, watchLobby } from './multi.js';
-import { mpKey, mpMode, mpTransport } from './net.js';
-import { myPrice, myCostMul, choicesReview, promoActive } from './engine.js';
+import { FACE_N, GATE_WAIT_MS, RoomSession, rankRows, rankSpread, rumor, TAUNTS, TAUNT_EMOTES, TAUNT_SHOW_MS, cleanFace, faceFromNick, makeCode, startCheck, tauntChoices, tauntText, waitingFor, watchLobby } from './multi.js';
+import { mpKey, mpMode, mpTransport, useMpKey } from './net.js';
+import { myPrice, myCostMul, choicesReview, mpNewGame, act as mpAct, alive, pv, mpRetire, mpTakeOver, promoActive } from './engine.js';
+import { makeTracker, makeFrame, makeFull, clientFromFull, applyFrame, publicRows, settleWaiting } from './mpsync.js';
 import { initChoices, renderChoices, renderPolicy, renderReview, choicesState } from './choices.js';
 import { lightOn, stepLight, litShown } from './lights.js';
 
@@ -29,6 +30,12 @@ function makeFace(f) {
   else { p(4, 3, 8, 2, f.hair); p(4, 5, 1, 2, f.hair); p(11, 5, 1, 2, f.hair); }
   p(6, 7, 1, 1, '#1b1f2a'); p(9, 7, 1, 1, '#1b1f2a'); p(7, 10, 2, 1, '#a0604a');
   if (f.style === 3) { p(5, 7, 6, 1, '#1b1f2a'); p(6, 7, 1, 1, '#555'); p(9, 7, 1, 1, '#555'); }
+  // 소품 (프로필 사진 꾸미기): 1 선글라스 · 2 모자 · 3 리본 · 4 콧수염 · 5 헤드폰
+  if (f.acc === 1) { p(5, 6, 3, 2, '#14161c'); p(8, 6, 3, 2, '#14161c'); p(5, 6, 1, 1, '#6a7186'); p(8, 6, 1, 1, '#6a7186'); }
+  else if (f.acc === 2) { p(3, 1, 10, 3, '#c94b3c'); p(4, 0, 8, 1, '#c94b3c'); p(10, 3, 5, 1, '#9e3529'); }
+  else if (f.acc === 3) { p(9, 1, 2, 2, '#ff6fa8'); p(12, 1, 2, 2, '#ff6fa8'); p(11, 2, 1, 1, '#d94a86'); }
+  else if (f.acc === 4) { p(6, 9, 4, 1, '#3a2a1c'); p(5, 10, 1, 1, '#3a2a1c'); p(10, 10, 1, 1, '#3a2a1c'); }
+  else if (f.acc === 5) { p(3, 1, 10, 1, '#30343f'); p(2, 2, 1, 3, '#30343f'); p(13, 2, 1, 3, '#30343f'); p(2, 5, 2, 4, '#4a5060'); p(12, 5, 2, 4, '#4a5060'); }
   return c.toDataURL();
 }
 
@@ -55,7 +62,7 @@ const ME = { x: 22, w: 146, door: 95 }, RV = { x: 216, w: 146, door: 289 };
 /* 거리 배치: 가게 2곳은 원래 배치 그대로, 3~4곳이면 폭을 나눠 나란히 선다 */
 const LAYOUTS = {};
 function streetLayout() {
-  const n = S ? 1 + S.rivals.length : 2;
+  const n = S ? 1 + others().length + S.rivals.length : 2;
   if (LAYOUTS[n]) return LAYOUTS[n];
   let L;
   if (n <= 2) L = { me: { ...ME, wins: [ME.x + 10, ME.x + ME.w - 52], wide: true }, rv: [{ ...RV, wins: [RV.x + 10, RV.x + RV.w - 52], wide: true }], lamps: [8, 192, 376] };
@@ -75,23 +82,33 @@ const skyline = [];
 const VIS = { cust: [], queue: [], pops: [], rain: [], t: 0, lit: {}, hoursSeen: null, hoursGame: null, sparks: [], stars: [], daysSeen: 0, mood: null, moodT: 0 };
 
 // 엔진이 고른 손님 무리가 그대로 거리에 나온다 (1명 = 손님 S.groupSize명). 옷 색 = 손님 유형
-hooks.spawn = (list) => {
+hooks.spawn = (list, fromHost) => {
+  if (S && S.players && !S.client && !fromHost) MPS.spawn.push(...list);   // 공유 시장 방장: 다음 전송에 실어 보낸다
   const tickSec = SEC_DAY / TICKS;
   for (const g of list) VIS.queue.push({ delay: Math.random() * tickSec, target: g.t, buy: g.buy, seg: g.seg });
 };
 
-const storeColor = t => t === 'me' ? '#f0b44c' : (S && S.rivals[t] && S.rivals[t].colors ? S.rivals[t].colors.sign : '#a495ff');
+// 공유 시장: 거리에 다른 플레이어 가게가 내 가게 오른쪽, 경쟁사보다 앞에 선다
+const P_COLORS = [
+  { wall: '#2f5d5a', wallLine: 'rgba(0,0,0,.12)', trim: '#1d3b39', sign: '#6fd3c4', signText: '#0f2a27', glass: '#bff3ea' },
+  { wall: '#6a3653', wallLine: 'rgba(0,0,0,.12)', trim: '#43213a', sign: '#f29ac4', signText: '#3a0f27', glass: '#ffd3e8' },
+  { wall: '#4d5a2c', wallLine: 'rgba(0,0,0,.12)', trim: '#30391b', sign: '#b8d86a', signText: '#22300a', glass: '#e6f5be' },
+];
+const others = () => (S && S.players ? S.order.filter(k => k !== S.cur) : []);
+const pColor = k => P_COLORS[Math.max(0, S.order.indexOf(k)) % P_COLORS.length];
+const storeColor = t => t === 'me' ? '#f0b44c' : typeof t === 'string' && t.startsWith('p:') ? (S && S.players && S.players[t.slice(2)] ? pColor(t.slice(2)).sign : '#6fd3c4') : (S && S.rivals[t] && S.rivals[t].colors ? S.rivals[t].colors.sign : '#a495ff');
 /* 영업시간에 따라 가게 불을 켜고 끈다. 내 가게는 고른 영업시간, 경쟁사는 기본 영업 시간표 */
 const litKey = t => t === 'me' ? 'me' : 'r' + t;
 function lightTarget(t) {
   if (!S) return true;
   if (t === 'me') return lightOn(S.me.hours || 'normal', S.dayFrac);
+  if (typeof t === 'string' && t.startsWith('p:')) { const P = S.players && S.players[t.slice(2)]; return !!P && !P.ended && lightOn(P.me.hours || 'normal', S.dayFrac); }   // 공유 시장: 다른 플레이어 가게는 그 사람이 고른 영업시간
   const rv = S.rivals[t]; return !!rv && rv.state === 'open' && lightOn('normal', S.dayFrac);
 }
 const litOf = t => VIS.lit[litKey(t)] ?? 1;
 function updateLights(gdt) {
   if (!S) return;
-  ['me', ...S.rivals.map((_, i) => i)].forEach(t => { const k = litKey(t); VIS.lit[k] = stepLight(VIS.lit[k] ?? 1, lightTarget(t), gdt); });
+  ['me', ...others().map(k => 'p:' + k), ...S.rivals.map((_, i) => i)].forEach(t => { const k = litKey(t); VIS.lit[k] = stepLight(VIS.lit[k] ?? 1, lightTarget(t), gdt); });
   const h = S.me.hours || 'normal';
   if (VIS.hoursGame === S && VIS.hoursSeen !== h) hooks.sfx?.('switch');   // 영업시간을 바꾼 순간: 전등 스위치 딸깍
   if (VIS.hoursGame !== S) { VIS.daysSeen = S.days.length; VIS.sparks = []; VIS.stars = []; VIS.mood = null; }
@@ -135,9 +152,9 @@ function updateDeco(gdt, rdt) {
   for (const s of VIS.stars) s.life -= rdt;
   VIS.stars = VIS.stars.filter(s => s.life > 0);
   // 맞대응 중: 두 가게 가격표 사이로 불꽃이 튄다
-  const ci = counterTarget(), L = streetLayout();
-  if (ci >= 0 && L.rv[ci] && gdt > 0 && VIS.sparks.length < 60) {
-    const [ax, bx] = [tagX(L.me, 'right') + 23, tagX(L.rv[ci], 'left') + 23], mx = (ax + bx) / 2;
+  const ci = counterTarget(), L = streetLayout(), cst = ci >= 0 ? L.rv[others().length + ci] : null;   // 공유 시장에서는 다른 플레이어 가게 뒤에 경쟁사가 선다
+  if (cst && gdt > 0 && VIS.sparks.length < 60) {
+    const [ax, bx] = [tagX(L.me, 'right') + 23, tagX(cst, 'left') + 23], mx = (ax + bx) / 2;
     const n = Math.random() < 0.6 ? 2 : 1;
     for (let i = 0; i < n; i++) {
       const fromMe = Math.random() < 0.5, sx = fromMe ? ax + 24 : bx - 24;
@@ -166,7 +183,8 @@ function updateVisual(gdt, rdt = gdt) {
     if (c.state === 'walk' || c.state === 'leave') {
       c.x += c.dir * c.sp * gdt; c.ph += gdt * 10;
       if (c.state === 'walk') {
-        const door = c.target === 'me' ? L.me.door : typeof c.target === 'number' && S && S.rivals[c.target] && S.rivals[c.target].state === 'open' && L.rv[c.target] ? L.rv[c.target].door : null;
+        const no = others().length, pi = typeof c.target === 'string' && c.target.startsWith('p:') ? others().indexOf(c.target.slice(2)) : -1;
+        const door = c.target === 'me' ? L.me.door : pi >= 0 && L.rv[pi] ? L.rv[pi].door : typeof c.target === 'number' && S && S.rivals[c.target] && S.rivals[c.target].state === 'open' && L.rv[no + c.target] ? L.rv[no + c.target].door : null;
         if (door != null && Math.abs(c.x - door) < 3) { c.state = 'enter'; c.x = door + (Math.random() * 8 - 4); }
       }
       if (c.x < -10 || c.x > W + 10) c.dead = true;
@@ -224,6 +242,14 @@ function scaffold(st, label) {
   for (let yy = 56; yy <= 120; yy += 16) { ctx.beginPath(); ctx.moveTo(x + 4, yy + .5); ctx.lineTo(x + w - 4, yy + .5); ctx.stroke(); }
   px(x + w / 2 - 22, 44, 44, 10, '#e2c04a'); text(label, x + w / 2, 49.3, "600 7.5px 'IBM Plex Sans KR', sans-serif", '#1b1f2a');
 }
+// 간판 글자: 좁은 가게면 글자를 줄인다. 플레이어 가게는 왼쪽에 사장님 얼굴
+function signName(st, o) {
+  const { x, w } = st, face = o.face ? imgOf(o.face) : null, fw = face ? 14 : 0;
+  let size = 15; ctx.font = `${size}px 'Do Hyeon', sans-serif`;
+  while (size > 9 && ctx.measureText(o.name).width > w - 22 - fw) { size--; ctx.font = `${size}px 'Do Hyeon', sans-serif`; }
+  text(o.name, x + w / 2 + fw / 2, 69.5, `${size}px 'Do Hyeon', sans-serif`, o.signText);
+  if (face && face.complete && face.naturalWidth) { ctx.imageSmoothingEnabled = false; ctx.drawImage(face, x + 10, 62, 14, 14); }
+}
 function drawStore(st, o) {
   const { x, w, door } = st;
   px(x - 2, 52, w + 4, 4, o.trim);
@@ -231,7 +257,7 @@ function drawStore(st, o) {
   for (let yy = 60; yy < 132; yy += 8) px(x, yy, w, 1, o.wallLine);
   px(x + 8, 60, w - 16, 18, o.sign);
   px(x + 8, 77, w - 16, 1, 'rgba(0,0,0,.25)');
-  text(o.name, x + w / 2, 69.5, "15px 'Do Hyeon', sans-serif", o.signText);
+  signName(st, o);
   signDeco(st, o);
   if (signOff(o)) px(x + 8, 60, w - 16, 18, 'rgba(10,12,20,.55)');
   st.wins.forEach(wx => { px(wx, 86, 42, 28, '#1a1f2b'); px(wx - 2, 114, 46, 3, o.trim); });
@@ -329,7 +355,7 @@ function glowStore(st, o, a) {
   if (la > 0.02) {
     ctx.globalAlpha = signOff(o) ? la * 0.2 : la;
     px(x + 8, 60, w - 16, 18, o.sign);
-    text(o.name, x + w / 2, 69.5, "15px 'Do Hyeon', sans-serif", o.signText);
+    signName(st, o);
     signDeco(st, o);
     ctx.globalAlpha = la * clamp(0.45 + o.share * 0.8, 0.3, 1); panes(st, o);
     ctx.globalAlpha = la; goods(st, o.line);
@@ -353,7 +379,7 @@ function glowStore(st, o, a) {
 
 function drawBubble(say) {
   const L = streetLayout(), idx = S.rivals.findIndex(r => r && r.id === say.who);
-  const st = L.rv[idx >= 0 ? idx : 0], rv = idx >= 0 ? S.rivals[idx] : rivalById(say.who);
+  const st = L.rv[others().length + (idx >= 0 ? idx : 0)], rv = idx >= 0 ? S.rivals[idx] : rivalById(say.who);
   if (!st || !rv) return;
   const bw = st.wide ? st.w - 4 : 150, bx = clamp(st.x + st.w / 2 - bw / 2, 2, W - bw - 2), by = 1, pad = 3, av = 18, tail = st.x + st.w / 2;
   ctx.font = "600 7.5px 'IBM Plex Sans KR', sans-serif";
@@ -424,7 +450,7 @@ function draw() {
   }
   const me = S ? S.me : { price: 12000 }, share = S ? (S.lastShare ?? 0.5) : 0.5;
   const pend = S ? S.pending : [], L = streetLayout(), nOpen = S ? openCount() : 2;
-  const oMe = { name: '캐피상회', wall: '#6e4b33', wallLine: 'rgba(0,0,0,.12)', trim: '#3d2a1c', sign: '#f0b44c', signText: '#2a1b08', signDark: '#2a1b08', glass: '#ffd98a', share: relShare(share, nOpen),
+  const oMe = { name: S && S.players ? (profile ? profile.nick : '내 가게') : '캐피상회', face: S && S.players ? myFaceSrc() : null, wall: '#6e4b33', wallLine: 'rgba(0,0,0,.12)', trim: '#3d2a1c', sign: '#f0b44c', signText: '#2a1b08', signDark: '#2a1b08', glass: '#ffd98a', share: relShare(share, nOpen),
     price: fmtWon(me.price), tagSide: 'right', scaffold: pend.some(p => p.who === 'me' && (p.kind === 'q' || p.kind === 'cost' || p.kind === 'remodel')), billboard: pend.some(p => p.who === 'me' && p.kind === 'mkt'), lit: litOf('me'), late: !!S && S.me.hours === 'long',
     promo: S ? promoActive()?.promo : null, line: S ? S.me.line : 'standard', loss: VIS.mood === 'loss' };
   const star = starOfMonth();
@@ -437,6 +463,13 @@ function draw() {
       price: fmtWon(shownPrice(rv)) + (D().infoDelay ? '*' : ''), tagSide: 'left', scaffold: pend.some(p => p.who === rv.id && p.kind === 'q'), billboard: pend.some(p => p.who === rv.id && p.kind === 'mkt'),
       discount: rv.attackLeft > 0 ? `${rv.label} · ${rv.attackLeft}일 남음` : null, discountShort: rv.attackLeft > 0 ? `할인${pct30}% · ${rv.attackLeft}일` : null };
   });
+  // 공유 시장: 다른 사장님 가게 (장부는 안 보이고 가격·점유율만)
+  const oPs = others().map(k => {
+    const P = S.players[k], c = pColor(k);
+    if (P.ended) return { state: 'closed', name: P.nick };
+    return { ...c, name: P.nick, face: faceOf(P.nick, P.face), signDark: c.signText, share: relShare(P.lastShare ?? 1 / nOpen, nOpen), state: 'open', price: fmtWon(P.me.price), tagSide: 'left', lit: litOf('p:' + k), late: P.me.hours === 'long', line: P.me.line || 'standard' };
+  });
+  oRvs.unshift(...oPs);
   drawStore(L.me, oMe);
   oRvs.forEach((o, i) => { const st = L.rv[i]; if (!st) return; if (o.state === 'open') drawStore(st, o); else drawShut(st, o); });
   for (const lx of L.lamps) { px(lx - 1, 92, 2, 40, '#59607a'); px(lx - 5, 88, 10, 5, '#59607a'); px(lx - 4, 93, 8, 2, '#8d8a7a'); }
@@ -498,7 +531,7 @@ const TIPS = {
 function store(key, val) { try { if (val === undefined) return JSON.parse(localStorage.getItem(key) || 'null'); localStorage.setItem(key, JSON.stringify(val)); } catch (e) { return null; } }
 hooks.toast = msg => { if (!S || !S.ended) toast(msg); };
 hooks.tip = key => { if (S && S.ended) return; const seen = store('capi.tips') || {}; if (seen[key]) return; seen[key] = 1; store('capi.tips', seen); toast(TIPS[key], 'tip'); };
-hooks.slow = (msg) => { if (SND.autoSlow === false) return; if (speed > 1) { speed = 1; syncSpeed(); toast(msg || '경쟁사 공세: 1배속으로 감속했다.'); } };
+hooks.slow = (msg) => { if (SND.autoSlow === false || mpFixedSpeed()) return; if (speed > 1) { speed = 1; syncSpeed(); toast(msg || '경쟁사 공세: 1배속으로 감속했다.'); } };
 function kv(box, pairs) {
   box.innerHTML = '';
   for (const [k, v, cls] of pairs) { const a = document.createElement('span'); a.textContent = k; const b = document.createElement('span'); b.textContent = v; if (cls) b.className = cls; box.append(a, b); }
@@ -537,8 +570,10 @@ hooks.banner = row => {
   renderPolicy();
   pauses.add('settle');
   el('settleModal').hidden = false;
+  if (S.players) el('eventModal').hidden = true;   // 공유 시장: 같이 온 결정 창은 결산을 닫으면 띄운다
   el('stOk').focus({ preventScroll: true });
-  gate = null; mpProgress(true);   // 멀티플레이: 이 달 말에 닿았다고 알린다
+  if (S.players && S.ended) { el('stOk').textContent = '확인'; }
+  gate = null; mpProgress(true); mpSave();   // 멀티플레이: 이 달 말에 닿았다고 알린다
 };
 // 결산 맨 위 큰 숫자 4개: 영업이익 · 순자산 · 파산선까지 여유 · 점유율 (지난달과 비교)
 function renderSettleTiles(row, prev) {
@@ -567,10 +602,12 @@ function renderSegs(box, mix, share, prevShare) {
   }
   if (box.dataset.h !== h) { box.innerHTML = h; box.dataset.h = h; }
 }
-function closeSettle() { el('settleModal').hidden = true; pauses.delete('settle'); el('stWait').hidden = true; el('stOk').disabled = false; el('stOk').textContent = '확인하고 다음 달로'; if (S && S.settleOpen) { S.settleOpen = null; autosave(); } }
+function closeSettle() { el('settleModal').hidden = true; pauses.delete('settle'); el('stWait').hidden = true; el('stOk').disabled = false; el('stOk').textContent = '확인하고 다음 달로'; if (S && S.settleOpen) { S.settleOpen = null; autosave(); } if (S && S.players && S.event && !S.ended) hooks.event(); }
+let shownEventKey = null;
 hooks.event = () => {
   const modal = $('#eventModal');
   if (!S.event) { modal.hidden = true; pauses.delete('event'); return; }
+  if (S.players && !el('settleModal').hidden) { modal.hidden = true; return; }   // 공유 시장: 결산 창을 닫으면 그때 띄운다 (겹치지 않게)
   const ev = PEVENTS[S.event.key];
   $('#evDate').textContent = `${dateLabel(S.event.g)} · 결정 필요`;
   $('#evTitle').textContent = ev.title; $('#evBody').textContent = ev.body;
@@ -588,13 +625,14 @@ hooks.event = () => {
   modal.hidden = false;
   if (!timed) pauses.add('event');
 };
-hooks.end = () => { hooks.sfx(S.ended === 'clear' ? 'clear' : 'bankrupt'); if (!S.cfg.noSave) clearSave(); mpProgress(true); pauses.add('end'); closeSettle(); $('#toast').innerHTML = ''; showReport(); };
-hooks.day = () => { autosave(); mpProgress(); };
-window.addEventListener('pagehide', autosave);
+hooks.end = () => { if (S.players && !S.client) MPS.dirty = true;   // 방장: 끝난 값을 바로 한 번 더 보낸다
+  hooks.sfx(S.ended === 'clear' ? 'clear' : 'bankrupt'); if (!S.cfg.noSave) clearSave(); mpProgress(true); mpSaveClear(); pauses.add('end'); closeSettle(); $('#toast').innerHTML = ''; showReport(); };
+hooks.day = () => { autosave(); mpProgress(); mpSave(); };
+window.addEventListener('pagehide', () => { autosave(); mpSave(); });
 document.addEventListener('visibilitychange', () => { if (document.hidden) autosave(); });
 
 const el = id => document.getElementById(id);
-let hudT = 0;
+let hudT = 0, rankT = 0;
 function updateHUD() {
   if (!S) return;
   const me = S.me, d = D();
@@ -633,6 +671,7 @@ function updateHUD() {
   // 경쟁사 비교표: 내 가게 + 거리의 경쟁사들
   const n = openCount(), vs = el('vsTable');
   const cols = [{ name: '내 가게', color: 'var(--me)', p: me.price.toLocaleString('ko-KR'), q: me.Q.toFixed(1), b: Math.round(me.B), sh: pct(S.lastShare ?? 0.5) }]
+    .concat(others().map(k => { const P = S.players[k]; return P.ended ? { name: escHtml(P.nick), color: 'var(--muted)', p: P.ended === 'bankrupt' ? '파산' : '문 닫음', q: '-', b: '-', sh: '-' } : { name: escHtml(P.nick), color: pColor(k).sign, p: P.me.price.toLocaleString('ko-KR'), q: (+P.me.Q).toFixed(1), b: Math.round(P.me.B), sh: pct(P.lastShare ?? 1 / n) }; }))
     .concat(S.rivals.map(r => r.state === 'open'
       ? { name: r.name, color: r.colors.sign, p: shownPrice(r).toLocaleString('ko-KR') + (d.infoDelay ? '*' : ''), q: r.Q.toFixed(1), b: Math.round(r.B), sh: pct(r.lastShare ?? 1 / n) }
       : { name: r.name, color: 'var(--muted)', p: r.state === 'closed' ? '폐업' : '준비 중', q: '-', b: '-', sh: '-' }));
@@ -698,6 +737,7 @@ function updateHUD() {
   veil.hidden = !(pauses.has('user') || pauses.has('hidden')) || S.ended;
   el('veilNote').textContent = d.pauseDecide ? 'Space 또는 정지 버튼으로 재개 · 정지 중에도 결정할 수 있다' : 'Space 또는 정지 버튼으로 재개 · 이 난도에서는 정지 중 열람만 가능';
   el('btnPause').textContent = pauses.has('user') ? '재개' : '정지';
+  el('btnPause').disabled = !!S.players; el('mhPause').disabled = !!S.players;   // 공유 시장은 정지가 없다
 }
 
 function advisorInfo() {
@@ -772,7 +812,7 @@ function renderContract(box, compact) {
 }
 
 /* ---------- 조작 ---------- */
-function act(fn) { if (!S || S.ended) return; if (locked()) return toast('이 난도에서는 정지 중에 결정할 수 없다.'); const err = fn(); if (err) toast(err); updateHUD(); }
+function act(fn) { if (!S || S.ended) return; if (S.client && !MPS.hostKey) return toast('방장과 연결되는 중이다.'); if (locked()) return toast('이 난도에서는 정지 중에 결정할 수 없다.'); const err = fn(); if (err) toast(err); updateHUD(); }
 el('price').addEventListener('input', e => act(() => setPrice(+e.target.value, false)));
 el('price').addEventListener('change', e => act(() => setPrice(+e.target.value, true)));
 document.querySelectorAll('[data-dp]').forEach(b => b.addEventListener('click', () => act(() => setPrice(S.me.price + +b.dataset.dp, true))));
@@ -799,17 +839,27 @@ el('btnLoan').addEventListener('click', () => {
 });
 el('btnRepay').addEventListener('click', () => act(repay));
 initChoices({ el, act, toast, updateHUD });
-function togglePause() { if (!S || S.ended) return; if (pauses.has('user') || pauses.has('hidden')) { pauses.delete('user'); pauses.delete('hidden'); } else pauses.add('user'); updateHUD(); }
+function togglePause() { if (!S || S.ended) return; if (S.players) return toast('같은 거리에서는 시간이 모두에게 같이 흐른다. 정지할 수 없다.'); if (pauses.has('user') || pauses.has('hidden')) { pauses.delete('user'); pauses.delete('hidden'); } else pauses.add('user'); updateHUD(); }
 el('btnPause').addEventListener('click', togglePause);
 el('mhPause').addEventListener('click', togglePause);
+// 멀티플레이 방 배속: 방장이 정했으면 모두 그 배속 (그 난도에 없는 배속이면 그 아래에서 가장 빠른 것)
+function mpFixedSpeed() {
+  if (S && S.client) return MPS.x.speed || 1;   // 공유 시장 사장님: 방장 배속
+  if (!S || !S.cfg.mp || !S.cfg.mp.speed || (S.ended && !S.players)) return 0;
+  const ok = D().speeds.filter(v => v <= S.cfg.mp.speed);
+  return ok.length ? Math.max(...ok) : 1;
+}
 function syncSpeed() {
-  const allowed = S ? D().speeds : [1, 2, 4];
+  const fixed = mpFixedSpeed();
+  const allowed = fixed ? [fixed] : S ? D().speeds : [1, 2, 4];
+  if (fixed) speed = fixed;
   if (!allowed.includes(speed)) speed = 1;
   if (S && !S.ended) S.uiSpeed = speed;
+  if (S && S.players && !S.client) MPS.dirty = true;
   document.querySelectorAll('[data-speed]').forEach(b => { const v = +b.dataset.speed; b.disabled = !allowed.includes(v); b.setAttribute('aria-pressed', String(v === speed)); });
 }
 document.querySelectorAll('[data-speed]').forEach(b => b.addEventListener('click', () => { speed = +b.dataset.speed; syncSpeed(); }));
-document.addEventListener('visibilitychange', () => { if (document.hidden && S && !S.ended && !pauses.has('start')) { pauses.add('hidden'); updateHUD(); } });
+document.addEventListener('visibilitychange', () => { if (document.hidden && S && !S.ended && !S.players && !pauses.has('start')) { pauses.add('hidden'); updateHUD(); } });
 document.addEventListener('keydown', e => {
   if (e.target.tagName === 'INPUT' && e.target.type !== 'range') return;
   if (!el('startScreen').hidden || !el('guide').hidden || frontOpen()) return;
@@ -1047,7 +1097,7 @@ function renderEdge(r) {
   head.innerHTML = `<span>기준 가게보다</span><b class="num ${cls(r.edge)}">${fmtS(r.edge)}</b>`;
   const grid = document.createElement('div'); grid.className = 'kv';
   kv(grid, [
-    ['기준 가게 · 같은 시장에서 12,000원 그대로, 아무것도 안 함', `기업가치 ${fmtM(baseValue)}`],
+    [S.players ? '기준 · 같은 거리에서 모두가 12,000원 그대로 아무것도 안 했을 때 내 가게' : '기준 가게 · 같은 시장에서 12,000원 그대로, 아무것도 안 함', `기업가치 ${fmtM(baseValue)}`],
     ['내 가게', `기업가치 ${fmtM(r.value)}`, cls(r.value - baseValue)],
     ['기업가치 = 순자산 + 오른 브랜드 + 투자의 남은 가치 + 점유율 우위', `내 순자산 ${fmtM(r.capital)}`],
     ...(r.investorCut ? [['투자자 몫 (지분 ' + Math.round(S.me.equity * 100) + '%) · 내 이익에서 뺀다', '−' + fmtM(r.investorCut), 'neg']] : []),
@@ -1204,18 +1254,26 @@ const frontOpen = () => FRONT.some(id => !el(id).hidden);
 function showFront(id) { FRONT.concat(['startScreen']).forEach(x => { el(x).hidden = x !== id; }); if (id === 'modeScreen') renderResume(); if (id !== 'lobbyScreen') stopLobbyWatch(); }
 const FACE_BG = ['#f0b44c', '#a495ff', '#4cc9b0', '#f08cc0', '#b8e04a', '#ff7a5c', '#6fb3ff', '#e0c070'];
 const FACE_HAIR = ['#2b2f3a', '#3a2a1c', '#141414', '#d9a441', '#6b3b2a', '#1c1420'];
-function faceOf(nick) {
-  let h = 2166136261; for (const ch of nick) { h ^= ch.codePointAt(0); h = Math.imul(h, 16777619); }
-  h >>>= 0;
-  return makeFace({ bg: FACE_BG[h % FACE_BG.length], hair: FACE_HAIR[(h >>> 4) % FACE_HAIR.length], shirt: ['#2f7f70', '#7a3a62', '#4f6b1f', '#2b2f3a', '#3b3a68', '#6e4b33'][(h >>> 8) % 6], style: (h >>> 12) % 4 });
+const FACE_SHIRT = ['#2f7f70', '#7a3a62', '#4f6b1f', '#2b2f3a', '#3b3a68', '#6e4b33'];
+const FACE_STYLE = ['짧은 머리', '긴 머리', '뻗친 머리', '안경'];
+const FACE_ACC = ['없음', '선글라스', '모자', '리본', '콧수염', '헤드폰'];
+const faceCache = new Map();
+function faceImg(f) {
+  const k = f.join(','); if (faceCache.has(k)) return faceCache.get(k);
+  const src = makeFace({ bg: FACE_BG[f[0]], hair: FACE_HAIR[f[1]], shirt: FACE_SHIRT[f[2]], style: f[3], acc: f[4] });
+  faceCache.set(k, src); return src;
 }
+// 프로필 사진: 직접 꾸민 얼굴이 있으면 그것, 없으면 닉네임으로 정해지는 얼굴
+function faceOf(nick, face) { return faceImg(cleanFace(face) || faceFromNick(nick)); }
 let profile = store('capi.profile');
 if (!profile || typeof profile.nick !== 'string') profile = null;
+if (profile && profile.face && !cleanFace(profile.face)) delete profile.face;
+const myFace = () => (profile ? cleanFace(profile.face) || faceFromNick(profile.nick) : null);
 const NICK_OK = /^[가-힣A-Za-z0-9_ ]{2,10}$/;
 function setMini(box) {
   box.innerHTML = '';
   if (!profile) return;
-  const im = document.createElement('img'); im.alt = ''; im.src = faceOf(profile.nick);
+  const im = document.createElement('img'); im.alt = ''; im.src = faceOf(profile.nick, profile.face);
   const b = document.createElement('b'); b.textContent = profile.nick;
   const t = document.createElement('span'); t.textContent = '사장님';
   box.append(im, b, t);
@@ -1223,18 +1281,18 @@ function setMini(box) {
 function syncProfileUI() {
   for (const id of ['modeMe', 'lobbyMe', 'roomMe', 'startMe']) setMini(el(id));
   el('meChip').hidden = !profile;
-  if (profile) { el('meChipImg').src = faceOf(profile.nick); el('meChipName').textContent = profile.nick; }
+  if (profile) { el('meChipImg').src = faceOf(profile.nick, profile.face); el('meChipName').textContent = profile.nick; }
 }
 function renderEntry(editing) {
   const known = !!profile && !editing;
   el('entryWelcome').hidden = !known; el('entryForm').hidden = known; el('entryChange').hidden = !known;
-  if (known) { el('entryMeImg').src = faceOf(profile.nick); el('entryMeName').textContent = profile.nick; }
+  if (known) { el('entryMeImg').src = faceOf(profile.nick, profile.face); el('entryMeName').textContent = profile.nick; }
   else { el('nickIn').value = profile ? profile.nick : ''; previewNick(); setTimeout(() => el('nickIn').focus({ preventScroll: true }), 0); }
   el('entryGo').textContent = known ? '입장하기' : '이 닉네임으로 입장';
 }
 function previewNick() {
   const v = el('nickIn').value.trim(), msg = el('nickMsg');
-  el('nickFace').src = faceOf(v || '?');
+  el('nickFace').src = faceOf(v || '?', profile && profile.face);
   if (!v) { msg.className = 'note'; msg.textContent = '가입 없이 닉네임만 정하면 바로 시작한다. 멀티플레이에서 다른 사람에게 보이는 이름이다.'; return false; }
   if (!NICK_OK.test(v)) { msg.className = 'note err'; msg.textContent = '2~10자의 한글·영문·숫자로 정해 주세요.'; return false; }
   msg.className = 'note'; msg.textContent = `거리에서 '${v} 사장님'으로 불린다. 얼굴은 닉네임에 따라 정해진다. (${[...v].length}/10자)`; return true;
@@ -1245,7 +1303,7 @@ el('entryChange').addEventListener('click', () => renderEntry(true));
 el('entryGo').addEventListener('click', () => {
   if (el('entryForm').hidden === false) {
     if (!previewNick()) { el('nickIn').focus(); return; }
-    profile = { nick: el('nickIn').value.trim(), since: profile ? profile.since : Date.now() };
+    profile = { nick: el('nickIn').value.trim(), since: profile ? profile.since : Date.now(), ...(profile && profile.face ? { face: profile.face } : {}) };
     store('capi.profile', profile);
   }
   syncProfileUI(); showFront('modeScreen');
@@ -1276,7 +1334,7 @@ el('startBack').addEventListener('click', () => showFront('modeScreen'));
 el('lobbyBack').addEventListener('click', () => showFront('modeScreen'));
 
 // 로비: 방 만들기 설정
-const room = { name: '', max: 4, diff: 'basic', market: 'rand', seed: 1024, pub: true, code: '', host: true, ready: false, demo: false, adv: 'analyst', alloc: { q: 5, b: 5 }, hostName: '' };
+const room = { name: '', max: 4, diff: 'basic', market: 'rand', seed: 1024, speed: 0, pub: true, code: '', host: true, ready: false, demo: false, adv: 'analyst', alloc: { q: 5, b: 5 }, hostName: '' };
 function chipGroup(boxId, items, get, set) {
   const box = el(boxId); box.innerHTML = '';
   for (const [v, label] of items) {
@@ -1298,7 +1356,7 @@ const DEMO_PLAYERS = [
 
 /* ---------- 실시간 연결 (net.js · multi.js) ----------
    키(VITE_SUPABASE_URL·VITE_SUPABASE_ANON_KEY)가 없으면 MP.mode가 null이고, 로비·대기실은 예시 화면으로 남는다. */
-const MP = { mode: mpMode(), sess: null, view: null, game: false, lobbyW: null, lobbyWBusy: false, rooms: null, busy: false };
+const MP = { mode: mpMode(), sess: null, view: null, game: false, lobbyW: null, lobbyWBusy: false, rooms: null, busy: false, bubbles: {}, tauntTo: null, muted: new Set(), idleSent: '' };
 const MP_MODE_TEXT = { supabase: '실시간 연결', local: '개발용 연결 (같은 브라우저의 탭끼리)' };
 const mpGame = () => !!(MP.game && MP.sess && S && S.cfg.mp);
 function mpSetup() {
@@ -1314,9 +1372,12 @@ function newSession(t) {
     onStart: r => mpBegin(r),
     onClosed: msg => { MP.sess = null; MP.view = null; toast(msg); if (!el('roomScreen').hidden) { showFront('lobbyScreen'); renderLobby(); } },
     onStatus: st => { if ((st === 'CHANNEL_ERROR' || st === 'TIMED_OUT') && MP.sess && MP.sess.me) toast('실시간 연결이 흔들린다. 다시 잇는 중…'); },
+    onSay: m => tauntHeard(m),
+    onMsg: m => mpOnMsg(m),
+    onHostGone: v => mpHostGone(v),
   });
 }
-const meInfo = () => ({ nick: profile ? profile.nick : '사장님', q: room.alloc.q, b: room.alloc.b, ready: false });
+const meInfo = () => ({ nick: profile ? profile.nick : '사장님', face: myFace(), q: room.alloc.q, b: room.alloc.b, ready: false });
 async function startLobbyWatch() {
   if (!MP.mode || MP.lobbyW || MP.lobbyWBusy) return;
   MP.lobbyWBusy = true;
@@ -1329,9 +1390,12 @@ async function startLobbyWatch() {
 }
 async function stopLobbyWatch() { const w = MP.lobbyW; MP.lobbyW = null; MP.rooms = null; if (w) await w.leave(); }
 async function mpEnd() {
-  MP.game = false; gate = null;
+  MP.game = false; gate = null; mpSaveClear(); if (S && !S.players) S.mpMul = 1;
+  if (S && S.players) setS(null);   // 공유 시장 판은 방을 나가면 이어할 수 없다 (다시 들어오기 저장만 남는다)
+  Object.assign(MPS, { hostKey: null, tr: null, gate: null, backup: null, myOk: 0, okMsg: {}, x: {}, lastFrame: 0, spawn: [] });
   el('mpCard').hidden = true; el('rpMpWrap').hidden = true; el('rpMpLeave').hidden = true;
   const s = MP.sess; MP.sess = null; MP.view = null;
+  MP.bubbles = {}; MP.tauntTo = null; renderTaunts(true); el('tauntFeed').innerHTML = '';
   if (s) await s.leave();
 }
 window.addEventListener('pagehide', () => { if (MP.sess) MP.sess.leave(); if (MP.lobbyW) MP.lobbyW.leave(); });
@@ -1358,20 +1422,22 @@ function renderRooms() {
   for (const r of MP.rooms) list.append(roomRow({ ...r, marketLabel: r.market === 'rand' ? '랜덤 시장' : `시장 ${r.seed}번` }, () => joinReal(r.code)));
 }
 function renderLobby() {
-  chipGroup('rmMax', [[2, '2명'], [3, '3명'], [4, '4명'], [6, '6명']], () => room.max, v => { room.max = v; });
+  chipGroup('rmMax', [[2, '2명'], [3, '3명'], [4, '4명']], () => room.max, v => { room.max = v; });
   chipGroup('rmDiff', Object.entries(DIFF).map(([k, v]) => [k, v.name]), () => room.diff, v => { room.diff = v; });
   chipGroup('rmMarket', [['rand', '랜덤 시장'], ['num', '번호로 고르기']], () => room.market, v => { room.market = v; el('rmSeed').hidden = v !== 'num'; });
   el('rmSeed').hidden = room.market !== 'num';
+  chipGroup('rmSpeed', [[0, '방장이 조절'], [1, '모두 1배속'], [2, '모두 2배속'], [4, '모두 4배속']], () => room.speed, v => { room.speed = v; });
+  renderMpResume();
   if (!el('rmName').value && profile) el('rmName').placeholder = `${profile.nick} 사장님의 방`;
   el('roomListPill').textContent = MP.mode ? '실시간' : '예시';
-  if (MP.mode) { noteBox('lobbyNote', `${MP_MODE_TEXT[MP.mode]} · 같은 방 코드로 모인 사람끼리 같은 시장에서 동시에 시작한다.`, 'live'); startLobbyWatch(); }
+  if (MP.mode) { noteBox('lobbyNote', `${MP_MODE_TEXT[MP.mode]} · 같은 방 코드로 모인 사람끼리 한 거리에서 같은 손님을 두고 경쟁한다.`, 'live'); startLobbyWatch(); }
   else noteBox('lobbyNote', '실시간 서버가 아직 연결되지 않아 디자인 미리보기로 보인다. 아래 공개 방과 참가자는 예시다.');
   renderRooms();
 }
 el('rmCreate').addEventListener('click', async () => {
   const nm = (el('rmName').value.trim() || el('rmName').placeholder || '같은 시장 대결').slice(0, 16);
   const seed = parseInt(el('rmSeed').value, 10) || 1024;
-  const cfg = { name: nm, max: room.max, diff: room.diff, market: room.market, seed, pub: el('rmPublic').checked };
+  const cfg = { name: nm, max: room.max, diff: room.diff, market: room.market, seed, speed: room.speed, pub: el('rmPublic').checked };
   if (!MP.mode) return enterRoom({ ...cfg, host: true, hostName: profile ? profile.nick : '나', demo: false, code: makeCode() });
   if (MP.busy) return;
   MP.busy = true; el('rmCreate').disabled = true; setMsg('rmMsg', '방을 여는 중…');
@@ -1425,11 +1491,11 @@ function enterRealRoom() {
 // 실시간 방이면 방 설정을 방장의 presence에서 읽는다
 function syncRoomFromView() {
   const v = MP.view; if (!v || !v.room) return;
-  Object.assign(room, { name: v.room.name, max: v.room.max, diff: v.room.diff, market: v.room.market, seed: v.room.seed, pub: v.room.pub, code: v.code, host: MP.sess.isHost, hostName: v.host.nick });
+  Object.assign(room, { name: v.room.name, max: v.room.max, diff: v.room.diff, market: v.room.market, seed: v.room.seed, speed: v.room.speed, pub: v.room.pub, code: v.code, host: MP.sess.isHost, hostName: v.host.nick });
 }
 function roomPlayers() {
-  if (MP.sess) return (MP.view ? MP.view.players : []).map(p => ({ nick: p.nick, q: p.q, b: p.b, ready: p.ready, me: p.me, host: p.host }));
-  const me = { nick: profile ? profile.nick : '나', q: room.alloc.q, b: room.alloc.b, ready: room.ready, me: true, host: room.host };
+  if (MP.sess) return (MP.view ? MP.view.players : []).map(p => ({ key: p.key, nick: p.nick, face: p.face, q: p.q, b: p.b, ready: p.ready, me: p.me, host: p.host }));
+  const me = { key: mpKey(), nick: profile ? profile.nick : '나', face: myFace(), q: room.alloc.q, b: room.alloc.b, ready: room.ready, me: true, host: room.host };
   const others = room.demo ? DEMO_PLAYERS.filter(p => !profile || p.nick !== profile.nick) : [];
   let list;
   if (room.host) list = [me, ...others.slice(0, room.max - 1)];
@@ -1449,25 +1515,27 @@ function renderRoom() {
   const box = el('players'); box.innerHTML = '';
   for (const p of ps) {
     const d = document.createElement('div'); d.className = 'player' + (p.me ? ' me-p' : '');
-    const im = document.createElement('img'); im.alt = ''; im.src = faceOf(p.nick);
+    const im = document.createElement('img'); im.alt = ''; im.src = faceOf(p.nick, p.face);
     const info = document.createElement('div'); info.className = 'pinfo';
     const nm = document.createElement('span'); nm.className = 'pname'; nm.textContent = p.nick + (p.me ? ' (나)' : '');
     if (p.host) { const h = document.createElement('span'); h.className = 'host-tag'; h.textContent = '방장'; nm.append(h); }
     const meta = document.createElement('span'); meta.className = 'pmeta'; meta.textContent = `시작 포인트 품질 ${p.q ?? 5} · 브랜드 ${p.b ?? 5}`;
     info.append(nm, meta);
+    const say = bubbleOf(p); if (say) info.append(say);
     const pill = document.createElement('span'); pill.className = 'pill ' + (p.ready ? 'good' : ''); pill.textContent = p.ready ? '준비 완료' : '준비 중';
     d.append(im, info, pill); box.append(d);
   }
   for (let i = ps.length; i < room.max; i++) { const d = document.createElement('div'); d.className = 'player empty'; d.textContent = `빈 자리 · 코드 ${room.code}를 공유해 초대`; box.append(d); }
   kv(el('roomSettings'), [
     ['난도', DIFF[room.diff].name], ['시장', room.market === 'rand' ? '랜덤 (시작할 때 공개)' : `${room.seed}번`], ['인원', `최대 ${room.max}명`],
-    ['공개', room.pub === false ? '비공개 (코드로만)' : '공개 방 목록'], ['순위 기준', '12개월 뒤 기업가치'], ['시간', '배속은 각자 · 월말마다 모두 맞춘다'], ['경영 계약', '없음 (같은 조건)'],
+    ['공개', room.pub === false ? '비공개 (코드로만)' : '공개 방 목록'], ['순위 기준', '12개월 뒤 기업가치'], ['거리', '한 거리에 모두의 가게 + 뉴웨이브 · 같은 손님을 나눠 갖는다'], ['시간', (room.speed ? `모두 ${room.speed}배속` : '배속은 방장이 조절') + ' · 모두 같은 시간 · 월말 결산은 다 같이'], ['경영 계약', '없음 (같은 조건)'],
   ]);
 
   el('raQ').textContent = room.alloc.q; el('raB').textContent = room.alloc.b;
   const left = ALLOC_TOTAL - room.alloc.q - room.alloc.b;
   el('raQm').disabled = room.alloc.q <= 0 || room.ready; el('raBm').disabled = room.alloc.b <= 0 || room.ready; el('raQp').disabled = left <= 0 || room.ready; el('raBp').disabled = left <= 0 || room.ready;
 
+  el('raHint').textContent = !room.ready && left <= 0 ? '10점을 다 썼다. 한쪽을 올리려면 다른 쪽을 먼저 내린다.' : '';
   el('roomReady').textContent = room.ready ? '준비 취소' : '준비 완료';
   el('roomReady').className = room.ready ? 'ghost' : 'primary';
   el('roomStart').hidden = !room.host;
@@ -1486,11 +1554,12 @@ function renderRoom() {
   ps.forEach((p, i) => {
     const r = document.createElement('div'); r.className = 'rank-row' + (p.me ? ' me-r' : '');
     const a = document.createElement('span'); a.className = 'rk'; a.textContent = live ? '·' : i + 1;
-    const im = document.createElement('img'); im.alt = ''; im.src = faceOf(p.nick);
+    const im = document.createElement('img'); im.alt = ''; im.src = faceOf(p.nick, p.face);
     const n = document.createElement('span'); n.textContent = p.nick; n.style.overflow = 'hidden'; n.style.textOverflow = 'ellipsis'; n.style.whiteSpace = 'nowrap';
     const v = document.createElement('span'); v.className = 'num'; v.textContent = live ? '시작 전' : `${vals[i].toLocaleString('ko-KR')}만 · 5월`;
     r.append(a, im, n, v); rk.append(r);
   });
+  renderTaunts();
 }
 const mpReport = () => { if (MP.sess) MP.sess.report({ ready: room.ready, q: room.alloc.q, b: room.alloc.b }, true); };
 [['raQm', 'q', -1], ['raQp', 'q', 1], ['raBm', 'b', -1], ['raBp', 'b', 1]].forEach(([id, k, dv]) => el(id).addEventListener('click', () => {
@@ -1511,7 +1580,9 @@ el('roomCopy').addEventListener('click', async () => {
 function mpBegin(r) {
   MP.game = true; gate = null;
   showFront(null);
-  begin({ diff: r.diff, adv: 'analyst', contract: 'none', seed: r.seed, randomMarket: r.market === 'rand', alloc: { ...room.alloc }, noSave: true, mp: { code: MP.sess.code, name: r.name } });
+  return mpSharedBegin(r);
+  begin({ diff: r.diff, adv: 'analyst', contract: 'none', seed: r.seed, randomMarket: r.market === 'rand', alloc: { ...room.alloc }, noSave: true, mp: { code: MP.sess.code, name: r.name, speed: r.speed || 0 } });
+  syncSpeed();
   el('mpCard').hidden = false; el('mpCode').textContent = MP.sess.code;
   mpProgress(true); renderMpRank();
   toast(`'${r.name}' 시작 · 모두 시장 ${r.seed}번에서 1월 1일차로 들어왔다.`);
@@ -1519,41 +1590,58 @@ function mpBegin(r) {
 // 하루·월말·끝날 때 내 진행을 방에 알린다 (기업가치는 판 중간에도 같은 식으로 계산)
 function mpProgress(now) {
   if (!mpGame()) return;
-  const p = { phase: S.ended ? 'done' : 'play', g: S.g, m: S.months.length, value: Math.round(companyValue().value - companyValue().investorCut), ended: S.ended || null };
-  if (S.ended) { const r = evaluate(), c = companyValue(); p.value = Math.round(r.value - c.investorCut); p.grade = r.grade; }
+  if (S.players && !now) return;   // 공유 시장 순위는 방장 전송으로 본다: presence는 월말·끝날 때만
+  const p = { phase: S.ended ? 'done' : 'play', g: S.g, m: S.months.length, value: Math.round(companyValue().value - companyValue().investorCut), ended: S.ended === 'quit' ? null : S.ended || null };
+  if (S.ended && S.ended !== 'quit') { const r = evaluate(), c = companyValue(); p.value = Math.round(r.value - c.investorCut); p.grade = r.grade; }
+  Object.assign(p, mpIdleNow());
   MP.sess.report(p, now);
+  mpRumorApply();
+  renderTaunts();
 }
 function rankList(box, rows) {
   box.innerHTML = '';
   for (const p of rows) {
     const r = document.createElement('div'); r.className = 'rank-row' + (p.me ? ' me-r' : '') + (p.gone ? ' gone' : '');
     const a = document.createElement('span'); a.className = 'rk'; a.textContent = p.rank;
-    const im = document.createElement('img'); im.alt = ''; im.src = faceOf(p.nick);
+    const im = document.createElement('img'); im.alt = ''; im.src = faceOf(p.nick, p.face);
     const n = document.createElement('span'); n.className = 'rk-name'; n.textContent = p.nick + (p.me ? ' (나)' : '') + (p.gone ? ' · 나감' : '');
     const v = document.createElement('span'); v.className = 'num';
     const val = p.value == null ? '-' : fmtM(p.value);
-    v.textContent = p.ended === 'bankrupt' ? `파산 · ${p.m}월` : p.phase === 'done' ? `${val} · 끝${p.grade ? ' ' + p.grade : ''}` : `${val} · ${dateLabel(p.g)}`;
+    v.textContent = p.quit ? `${val} · 문 닫음` : p.ended === 'bankrupt' ? `파산 · ${p.m}월` : p.phase === 'done' ? `${val} · 끝${p.grade ? ' ' + p.grade : ''}` : `${val} · ${p.st && !p.gone ? `${p.st}월 결산` : dateLabel(p.g)}`;
+    if (!p.gone && p.phase === 'play' && p.idle) { const t = document.createElement('span'); t.className = 'idle'; t.textContent = p.idle === 'away' ? '자리 비움' : '정지 중'; n.append(t); }
+    if (MP.muted.has(p.key)) n.append(' 🔇');
     if (p.ended === 'bankrupt') v.classList.add('neg');
-    r.append(a, im, n, v); box.append(r);
+    r.append(a, im, n, v);
+    const say = bubbleOf(p); if (say) { say.classList.add('in-rank'); r.append(say); }
+    if (!p.me && !p.gone && MP.sess) { r.classList.add('pickable'); r.title = '눌러서 이 사장님에게 한마디'; r.addEventListener('click', () => { MP.tauntTo = MP.tauntTo === p.key ? null : p.key; renderTaunts(true); tauntRefresh(); }); if (MP.tauntTo === p.key) r.classList.add('picked'); }
+    box.append(r);
   }
 }
 function renderMpRank() {
   if (!mpGame() || !MP.view) return;
+  if (S.players) MP.view.rank = sharedRank();
   rankList(el('mpRank'), MP.view.rank);
+  if (S.players) { mpStatusLine(); mpRumorApply(); return; }
+  const sp = rankSpread(MP.view.rank), spEl = el('mpSpread');
+  spEl.hidden = sp < DPM; if (sp >= DPM) spEl.textContent = `사장님들 날짜가 ${sp}일 차이 난다 · 진행 중 순위라 앞선 사람이 유리하게 보일 수 있다. 월말에 다시 맞춰진다.`;
+  mpRumorApply();
 }
 function renderReportRank() {
   const wrap = el('rpMpWrap');
   if (!S || !S.cfg.mp || !MP.sess || !MP.view) { wrap.hidden = true; return; }
   wrap.hidden = false; el('rpMpLeave').hidden = false;
   el('rpMpTitle').textContent = `같은 시장 순위 · '${S.cfg.mp.name}' · 시장 ${S.cfg.seed}번`;
-  const rows = MP.view.rank; rankList(el('rpMpRank'), rows);
+  if (S.players) MP.view.rank = sharedRank();
+  const rows = MP.view.rank; rankList(el('rpMpRank'), rows); renderTaunts();
   const playing = rows.filter(p => p.phase === 'play' && !p.gone).length;
   el('rpMpNote').textContent = playing ? `아직 영업 중인 사장님 ${playing}명 · 모두 끝나면 순위가 확정된다. 이 화면에서 기다리면 바로 바뀐다.` : '모두 끝났다. 최종 순위다. 등급(S~D)은 각자 같은 시장의 기준 가게와 비교한 것이다.';
 }
 function mpChanged() {
+  if (MP.view && S && S.players) MP.view.rank = sharedRank();
   if (!el('roomScreen').hidden && MP.sess && !MP.sess.started) renderRoom();
   if (mpGame()) { renderMpRank(); gateTick(); }
   if (!el('report').hidden) renderReportRank();
+  renderTaunts();
 }
 // 월말 결산: 다른 사장님이 아직 그 달 말에 닿지 않았으면 기다린다 (최대 GATE_WAIT_MS, 그 뒤엔 혼자 넘어갈 수 있다)
 let gate = null;
@@ -1567,6 +1655,7 @@ function gateUI(w) {
   ok.disabled = left > 0; ok.textContent = left ? '기다리는 중…' : '기다리지 않고 다음 달로';
 }
 function gateTick() {
+  if (S && S.players) return;
   if (!gate || !gate.want) return;
   if (el('settleModal').hidden || !mpGame()) { gate = null; gateUI(null); return; }
   const w = gateList();
@@ -1574,6 +1663,12 @@ function gateTick() {
   gateUI(w);
 }
 function continueSettle() {
+  if (S && S.players) {   // 공유 시장: 확인했다고 알리고 닫는다 (방장은 모두 확인하거나 시간이 지나면 다음 달로)
+    const m = S.settleOpen || S.months.length;
+    MPS.myOk = Math.max(MPS.myOk, m);
+    if (MP.sess) { MP.sess.send({ t: 'ok', m: MPS.myOk }); MP.sess.report({ ok: MPS.myOk }); }   // 메시지로 바로, presence는 한도 안에서 천천히
+    gate = null; gateUI(null); closeSettle(); return;
+  }
   if (mpGame() && S.settleOpen && !S.ended) {
     if (!gate || gate.month !== S.settleOpen) gate = { month: S.settleOpen, since: Date.now(), want: false };
     const w = gateList();
@@ -1582,6 +1677,531 @@ function continueSettle() {
   gate = null; gateUI(null); closeSettle();
 }
 const soloCfg = () => { const { mp, noSave, ...c } = S.cfg; return c; };
+/* ---------- 도발 한마디: 프로필 사진 옆 말풍선 ----------
+   정해 둔 말 중에서 지금 상황(경기·순위·월말 대기·끝)에 맞는 것을 골라 보낸다. 순위판에서 사람을 누르면 그 사장님에게 콕 집어 보낸다.
+   받은 말은 그 사람 얼굴 옆 말풍선과 거리 장면 위 알림으로 5초 동안 뜬다. '한마디 끄기'로 받지도 보내지도 않는다. */
+let tauntMute = store('capi.tauntMute') === 1;
+let tauntSig = '', tauntCool = 0, tauntTimer = null;
+const BUBBLE_KEY = p => p.key || 'demo:' + p.nick;
+function bubbleOf(p) {
+  const b = MP.bubbles[BUBBLE_KEY(p)]; if (!b || b.until < Date.now()) return null;
+  const d = document.createElement('span'); d.className = 'say-bubble' + (b.toMe ? ' to-me' : '') + (b.emote ? ' emote' : ''); d.textContent = b.text;
+  return d;
+}
+function nickOfKey(k) {
+  if (!k) return null;
+  const p = (MP.view ? [...MP.view.players, ...MP.view.rank] : []).find(x => x.key === k);
+  return p ? p.nick : null;
+}
+function tauntRefresh() {
+  if (!el('roomScreen').hidden) renderRoom();
+  if (mpGame()) renderMpRank();
+  if (!el('report').hidden && S && S.cfg.mp) renderReportRank();
+}
+function showBubble(key, text, toMe, emote) {
+  MP.bubbles[key] = { text, toMe, emote, until: Date.now() + TAUNT_SHOW_MS };
+  tauntRefresh();
+  setTimeout(tauntRefresh, TAUNT_SHOW_MS + 60);
+}
+function feedPush(face, nick, text, cls) {
+  const box = el('tauntFeed'); if (!mpGame()) return;
+  const d = document.createElement('div'); d.className = 'tf-item' + (cls ? ' ' + cls : '');
+  const im = document.createElement('img'); im.alt = ''; im.src = face;
+  const b = document.createElement('b'); b.textContent = nick;
+  const t = document.createElement('span'); t.textContent = text;
+  d.append(im, b, t); box.append(d);
+  setTimeout(() => d.remove(), TAUNT_SHOW_MS);
+  while (box.children.length > 3) box.firstChild.remove();
+}
+function tauntHeard({ from, id, to, toMe }) {
+  if (tauntMute || MP.muted.has(from.key)) return;
+  const toNick = toMe ? (profile ? profile.nick : '나') : nickOfKey(to);
+  const text = tauntText(id, toNick); if (!text) return;
+  const emote = TAUNT_EMOTES.includes(id);
+  MP.bubbles[from.key] = { text, toMe, emote, until: Date.now() + TAUNT_SHOW_MS };   // 바로 뒤 onChange가 다시 그린다
+  setTimeout(tauntRefresh, TAUNT_SHOW_MS + 60);
+  feedPush(faceOf(from.nick, from.face), from.nick, (to && !toMe && toNick && !text.includes(toNick) ? `→ ${toNick} · ` : '') + text, toMe ? 'to-me' : '');
+  hooks.sfx('taunt');
+}
+function tauntWhere() {
+  if (!el('roomScreen').hidden && (!MP.sess || !MP.sess.started)) return 'room';
+  if (MP.sess && S && S.cfg.mp && mpGame() && !S.ended) return 'game';
+  if (MP.sess && S && S.cfg.mp && (S.ended || !el('report').hidden)) return 'done';   // 끝나면 결과 화면이 뜨기 전에도 'done'
+  return null;
+}
+function tauntCtx(where) {
+  const others = MP.view ? (where === 'room' ? MP.view.players : MP.view.rank).filter(p => !p.me && !p.gone) : [];
+  if (MP.tauntTo && !others.some(p => p.key === MP.tauntTo)) MP.tauntTo = null;
+  const target = MP.tauntTo;
+  if (where === 'room') return { where, q: room.alloc.q, b: room.alloc.b, target, others };
+  // 순위로 하는 말은 첫 결산 뒤부터 (1월엔 모두 비슷해서, 각자 화면에서 서로 1등으로 보일 수 있다)
+  const rows = MP.view && S.months.length >= 1 ? MP.view.rank.filter(p => !p.gone) : [];
+  const i = rows.findIndex(p => p.me);
+  return {
+    where: where === 'game' && gate && gate.want ? 'gate' : where, phase: S.phase, rank: i + 1, n: rows.length,
+    above: i > 0 ? rows[i - 1].key : null, leader: rows[0] && !rows[0].me ? rows[0].key : null,
+    target, attack: S.rivals.some(r => r.attackLeft > 0), ended: S.ended || null, others,
+    newRival: S.entries.some(e => S.g - e.g <= 3),
+    danger: !!(S.months.length && S.months[S.months.length - 1].margin < 8000000),
+    lead: i === 0 && rows.length > 1 && rows[1].value != null && rows[0].value - rows[1].value > 10000000,
+    cheap: S.mpRumor ? S.mpRumor.diff : 0,
+    targetIdle: !!(target && others.find(p => p.key === target && p.idle)),
+  };
+}
+function renderTaunts(force) {
+  const bar = el('tauntBar'), where = tauntWhere();
+  const slot = where === 'room' ? el('roomTauntSlot') : where === 'game' ? el('mpTauntSlot') : where === 'done' ? el('rpTauntSlot') : null;
+  if (!slot || (where !== 'room' && !MP.view)) { bar.hidden = true; tauntSig = ''; return; }
+  if (bar.parentElement !== slot) { slot.append(bar); force = true; }
+  bar.hidden = false;
+  const ctx = tauntCtx(where), live = !!MP.sess;
+  const lines = tauntMute ? [] : tauntChoices(ctx);
+  const sig = [where, tauntMute, tauntCool > Date.now(), ctx.target, ctx.others.map(p => p.key + p.nick).join('|'), lines.map(l => l.id + l.to).join('|')].join('#');
+  if (!force && sig === tauntSig) return;
+  tauntSig = sig;
+  const cool = tauntCool > Date.now();
+  el('tauntMute').textContent = tauntMute ? '한마디 켜기' : '한마디 끄기';
+  el('tauntBody').hidden = tauntMute;
+  const sel = el('tauntTo'); sel.innerHTML = '';
+  const all = document.createElement('option'); all.value = ''; all.textContent = '모두에게'; sel.append(all);
+  for (const p of ctx.others) { const o = document.createElement('option'); o.value = p.key || ''; o.textContent = `${p.nick} 사장님에게`; sel.append(o); }
+  sel.value = ctx.target || ''; sel.disabled = !live || !ctx.others.length;
+  const mb = el('tauntMuteOne'); mb.hidden = !ctx.target; if (ctx.target) mb.textContent = MP.muted.has(ctx.target) ? '이 사람 다시 듣기' : '이 사람 조용히';
+  const box = el('tauntLines'); box.innerHTML = '';
+  for (const l of lines) {
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'taunt-btn';
+    b.textContent = tauntText(l.id, l.to ? nickOfKey(l.to) || '상대' : null) || TAUNTS[l.id];
+    b.disabled = cool; b.addEventListener('click', () => tauntSend(l.id, l.to)); box.append(b);
+  }
+  const eb = el('tauntEmotes'); eb.innerHTML = '';
+  for (const id of TAUNT_EMOTES) { const b = document.createElement('button'); b.type = 'button'; b.className = 'taunt-emo'; b.textContent = TAUNTS[id]; b.disabled = cool; b.addEventListener('click', () => tauntSend(id, ctx.target)); eb.append(b); }
+  el('tauntNote').textContent = !live ? '미리보기 · 예시 참가자가 대꾸한다. 실시간 방에서는 같은 방 사람 모두에게 보인다.'
+    : ctx.target ? `${nickOfKey(ctx.target) || '상대'} 사장님에게 콕 집어 보낸다. 순위판에서 다시 누르면 모두에게.` : '정해진 말만 보낼 수 있다 · 3초에 한 번. 순위판에서 사장님을 누르면 그 사람에게 콕 집어 보낸다.';
+}
+function tauntSend(id, to) {
+  const text = tauntText(id, to ? nickOfKey(to) : null); if (!text) return;
+  if (MP.sess) {
+    if (!MP.sess.say(id, to)) return toast(`조금 있다가 (${Math.ceil(MP.sess.sayWait() / 1000)}초)`);
+  } else if (Date.now() < tauntCool) return;
+  tauntCool = Date.now() + 3000; clearTimeout(tauntTimer); tauntTimer = setTimeout(() => renderTaunts(true), 3020);
+  const toNick = to ? nickOfKey(to) : null;
+  showBubble(mpKey(), text, false, TAUNT_EMOTES.includes(id));
+  if (profile) feedPush(faceOf(profile.nick, profile.face), '나', (toNick && !text.includes(toNick) ? `→ ${toNick} · ` : '') + text, 'mine');
+  renderTaunts(true);
+  // 미리보기 방: 예시 참가자 한 명이 대꾸한다 (실시간 서버가 없을 때 모양 보기용)
+  if (!MP.sess && room.demo) {
+    const others = roomPlayers().filter(p => !p.me); if (!others.length) return;
+    const who = others[Math.floor(Math.random() * others.length)];
+    const pool = ['r_mine', 'k_catch', 'p_hold', 'e_smug', 'e_fire', 'e_sweat'];
+    setTimeout(() => { if (!el('roomScreen').hidden) { const rid = pool[Math.floor(Math.random() * pool.length)]; showBubble(BUBBLE_KEY(who), TAUNTS[rid], false, TAUNT_EMOTES.includes(rid)); hooks.sfx('taunt'); } }, 1300);
+  }
+}
+el('tauntMuteOne').addEventListener('click', () => {
+  const k = MP.tauntTo; if (!k) return;
+  if (MP.muted.has(k)) MP.muted.delete(k); else { MP.muted.add(k); delete MP.bubbles[k]; toast(`${nickOfKey(k) || '그 사장님'}의 한마디를 이번 판 동안 안 본다.`); }
+  renderTaunts(true); tauntRefresh();
+});
+el('tauntTo').addEventListener('change', e => { MP.tauntTo = e.target.value || null; renderTaunts(true); tauntRefresh(); });
+el('tauntMute').addEventListener('click', () => { tauntMute = !tauntMute; store('capi.tauntMute', tauntMute ? 1 : 0); if (tauntMute) { MP.bubbles = {}; el('tauntFeed').innerHTML = ''; tauntRefresh(); } renderTaunts(true); });
+
+/* ---------- 프로필 사진 꾸미기 (픽셀 얼굴) ----------
+   배경·머리색·옷·머리 모양·소품을 고른다. 이 브라우저의 프로필에 저장되고, 멀티플레이에서 순위판·대기실·말풍선에 그대로 보인다. */
+let faceDraft = null;
+function faceRow(boxId, n, i, render) {
+  const box = el(boxId); box.innerHTML = '';
+  for (let v = 0; v < n; v++) {
+    const b = document.createElement('button'); b.type = 'button'; b.setAttribute('aria-pressed', String(faceDraft[i] === v));
+    render(b, v);
+    b.addEventListener('click', () => { faceDraft[i] = v; renderFaceEdit(); });
+    box.append(b);
+  }
+}
+function renderFaceEdit() {
+  el('faceBig').src = faceImg(faceDraft);
+  const sw = (list) => (b, v) => { b.className = 'face-sw'; b.style.background = list[v]; b.setAttribute('aria-label', `색 ${v + 1}`); };
+  const mini = (i, names) => (b, v) => { const f = [...faceDraft]; f[i] = v; const im = document.createElement('img'); im.alt = ''; im.src = faceImg(f); b.className = 'face-opt'; b.title = names[v]; b.append(im); };
+  faceRow('faceBg', FACE_N[0], 0, sw(FACE_BG));
+  faceRow('faceHair', FACE_N[1], 1, sw(FACE_HAIR));
+  faceRow('faceShirt', FACE_N[2], 2, sw(FACE_SHIRT));
+  faceRow('faceStyle', FACE_N[3], 3, mini(3, FACE_STYLE));
+  faceRow('faceAcc', FACE_N[4], 4, mini(4, FACE_ACC));
+}
+function openFaceEdit() {
+  if (!profile) return;
+  faceDraft = [...myFace()];
+  el('faceScreen').hidden = false; renderFaceEdit();
+}
+el('faceRandom').addEventListener('click', () => { faceDraft = FACE_N.map(n => Math.floor(Math.random() * n)); renderFaceEdit(); });
+el('faceReset').addEventListener('click', () => { faceDraft = faceFromNick(profile.nick); renderFaceEdit(); });
+el('faceCancel').addEventListener('click', () => { el('faceScreen').hidden = true; });
+el('faceSave').addEventListener('click', () => {
+  const f = cleanFace(faceDraft); if (!f || !profile) return;
+  const def = faceFromNick(profile.nick).join(',') === f.join(',');
+  if (def) delete profile.face; else profile.face = f;
+  store('capi.profile', profile);
+  el('faceScreen').hidden = true;
+  syncProfileUI();
+  if (MP.sess) MP.sess.report({ face: myFace() }, true);
+  if (!el('roomScreen').hidden) renderRoom();
+  if (mpGame()) renderMpRank();
+  if (!el('entryScreen').hidden) renderEntry(!el('entryForm').hidden);
+  toast('프로필 사진을 바꿨다.');
+});
+['meChip', 'lobbyFace', 'roomFace'].forEach(id => el(id).addEventListener('click', openFaceEdit));
+el('meChip').addEventListener('keydown', e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); openFaceEdit(); } });
+
+/* ---------- 가격 비교 입소문 · 정지/자리 비움 알리기 ---------- */
+function mpRumorApply() {
+  const box = el('mpRumor');
+  if (S && S.players) { box.hidden = true; return; }   // 공유 시장은 진짜 손님을 나눠서 입소문 보정이 없다
+  if (!mpGame() || !MP.view || S.ended) { if (S) S.mpMul = 1; box.hidden = true; return; }
+  const r = rumor(myPrice(), MP.view.rank, mpKey());
+  S.mpMul = r.mul; S.mpRumor = r;
+  box.hidden = !r.n; if (!r.n) return;
+  const d = Math.round(Math.abs(r.diff) * 100), m = Math.round((r.mul - 1) * 100);
+  box.innerHTML = '';
+  const lead = document.createElement('span'); lead.textContent = '가격 비교 입소문 · ';
+  const b = document.createElement('b'); b.className = m > 0 ? 'up' : m < 0 ? 'down' : '';
+  b.textContent = m ? `손님 ${m > 0 ? '+' : ''}${m}%` : '영향 없음';
+  const t = document.createElement('span'); t.textContent = d ? ` (다른 사장님 평균 ${fmtWon(r.avg)}보다 ${d}% ${r.diff > 0 ? '싸다' : '비싸다'})` : ` (다른 사장님 평균 ${fmtWon(r.avg)}과 같다)`;
+  box.append(lead, b, t);
+}
+function mpIdleNow() {
+  if (S && S.players) return { idle: document.hidden ? 'away' : null };   // 공유 시장: presence 한도 때문에 꼭 필요한 것만
+  return { idle: pauses.has('hidden') ? 'away' : pauses.has('user') ? 'pause' : null, st: !el('settleModal').hidden && S.settleOpen ? S.settleOpen : 0, price: myPrice() };
+}
+function mpIdleSync() {
+  if (!mpGame() || S.ended) return;
+  const v = mpIdleNow(), k = `${v.idle}|${v.st}|${v.price}`;
+  if (k === MP.idleSent) return;
+  MP.idleSent = k; MP.sess.report(v);
+}
+
+/* ---------- 공유 시장: 한 거리에서 같은 손님을 두고 동시에 경쟁 ----------
+   방장 브라우저가 거리 전체를 계산하고(engine.js S.players), 틱마다 바뀐 값을 모두에게 보낸다(mpsync.js).
+   다른 사장님은 받은 상태를 그리기만 하고, 결정(가격·투자·대출·결정 창 선택 등)은 방장에게 보낸다.
+   월말 결산은 다 같이: 모두 확인할 때까지 거리 시간이 멈춘다 (자리 비운 사람 때문에 판이 멈추지 않게 SETTLE_WAIT_MS가 지나면 다음 달로). 방장이 나가면 남은 사람 중 먼저 들어온 사람이 월말 백업에서 이어서 계산한다. */
+const SETTLE_WAIT_MS = 90000;
+// 실서버 점검용: 주소에 ?mpdebug가 있으면 멀티 상태를 콘솔에서 볼 수 있다
+try { if (new URLSearchParams(location.search).has('mpdebug')) window.__mp = { MP, get MPS() { return MPS; }, get S() { return S; } }; } catch (e) { /* 무시 */ }
+const MPS = { okMsg: {}, hostKey: null, tr: null, gate: null, backup: null, myOk: 0, x: {}, lastFrame: 0, lastSent: 0, spawn: [], dirty: false, room: null, fullAt: {}, needAt: 0, actId: 0, cAcc: 0, lastStepAt: 0, rankAt: 0, rank: null };
+const escHtml = t => String(t).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const myFaceSrc = () => faceOf(profile ? profile.nick : '사장님', myFace());
+const evSig = e => (e ? e.key : '');
+
+function mpSharedBegin(r) {
+  Object.assign(MPS, { room: r, myOk: 0, okMsg: {}, x: {}, spawn: [], gate: null, backup: null, lastFrame: Date.now(), fullAt: {}, rank: null });
+  VIS.cust = []; VIS.queue = []; VIS.pops = []; acc = 0; pauses.clear(); speed = r.speed || 1;
+  ['startScreen', 'report', 'ledger', 'eventModal', 'settleModal', 'guide'].forEach(id => el(id).hidden = true);
+  el('mpCard').hidden = false; el('mpCode').textContent = MP.sess.code;
+  if (MP.sess.isHost) {
+    const list = (MP.view ? MP.view.players : []).map(p => ({ key: p.key, nick: p.nick, face: cleanFace(p.face) || faceFromNick(p.nick), alloc: { q: p.q, b: p.b } }));
+    if (!list.some(p => p.key === mpKey())) list.unshift({ key: mpKey(), nick: meInfo().nick, face: myFace(), alloc: { ...room.alloc } });
+    mpNewGame({ diff: r.diff, adv: 'analyst', contract: 'none', seed: r.seed, randomMarket: r.market === 'rand', alloc: { ...room.alloc }, noSave: true, mp: { code: MP.sess.code, name: r.name, speed: r.speed || 0, shared: true } }, list, mpKey());
+    MPS.hostKey = mpKey(); MPS.tr = makeTracker();
+    for (const k of S.order) if (k !== mpKey()) mpSendFull(k);
+    mpBackup();
+    mpSharedUI();
+    toast(`'${r.name}' 시작 · 시장 ${r.seed}번, 한 거리에 ${S.order.length}명의 가게가 문을 열었다. 손님은 모두 같은 손님이다.`);
+  } else {
+    setS(null); MPS.hostKey = null; mpNeed(true);
+    toast('방장 화면에서 거리를 여는 중…');
+  }
+}
+function mpSharedUI() {
+  VIS.cust = []; VIS.queue = []; VIS.pops = [];
+  ['startScreen', 'report', 'ledger', 'guide'].forEach(id => el(id).hidden = true);
+  showFront(null);
+  el('mpCard').hidden = false; if (MP.sess) el('mpCode').textContent = MP.sess.code;
+  hooks.news(); hooks.event(); updateHUD(); syncSpeed(); mpProgress(true); renderMpRank();
+  if (S.ended) hooks.end();
+}
+function mpSendFull(k) { const f = makeFull(k, MPS.tr); if (f && MP.sess) MP.sess.send(f); }
+function mpBackup() {
+  if (!MP.sess || !S || S.client) return;
+  const snap = snapshot();
+  if (snap.length < 240000) MP.sess.send({ t: 'bk', snap });   // 실시간 메시지 한도(256KB) 안에서만
+  mpSave();
+}
+function mpNeed(force) {
+  const now = Date.now(); if (!MP.sess || (!force && now - MPS.needAt < 1500)) return;
+  MPS.needAt = now; MP.sess.send({ t: 'need' });
+}
+const mpSendAct = (name, args) => { if (MP.sess) MP.sess.send({ t: 'act', name, args, id: ++MPS.actId }); };
+// 사장님 화면의 결정: 엔진이 내 화면에 먼저 반영한 뒤 여기로 넘긴다
+hooks.act = (name, args) => {
+  if (!MP.sess || !S || !S.client) return;
+  if (name === 'resolve') { MPS.resolvedKey = args[1]; MPS.resolvedAt = Date.now(); }
+  if (name === 'setPrice') {
+    MPS.priceHold = { v: S.me.price, until: Date.now() + 1500 };   // 방장 계산이 돌아올 때까지 슬라이더가 튀지 않게
+    if (!args[1]) {   // 끄는 중: 0.25초에 한 번만
+      MPS.pricePend = args;
+      if (!MPS.priceTimer) MPS.priceTimer = setTimeout(() => { MPS.priceTimer = null; if (MPS.pricePend) mpSendAct('setPrice', MPS.pricePend); MPS.pricePend = null; }, 250);
+      return;
+    }
+    clearTimeout(MPS.priceTimer); MPS.priceTimer = null; MPS.pricePend = null;
+  }
+  mpSendAct(name, args);
+};
+// 방장: 모두가 이 달 결산을 확인했나 (안 보이는 사람·끝난 가게는 기다리지 않는다)
+function mpGateBlocked() {
+  if (!MPS.gate) return false;
+  const ps = MP.view ? MP.view.players : [];
+  const here = new Set(ps.map(p => p.key)); here.add(mpKey());
+  const okOf = k => k === mpKey() ? MPS.myOk : Math.max((ps.find(p => p.key === k) || {}).ok || 0, MPS.okMsg[k] || 0);
+  const w = settleWaiting(MPS.gate.m, here, okOf);
+  MPS.gate.wait = w;
+  if (!w.length || Date.now() - MPS.gate.since > SETTLE_WAIT_MS) { MPS.gate = null; MPS.dirty = true; return false; }
+  return true;
+}
+function mpStep(dt, now = performance.now()) {
+  MPS.lastStepAt = now;
+  const tickSec = SEC_DAY / TICKS, evBar = left => { if (S.event && S.event.ticksLeft != null) el('evTimer').style.width = clamp((S.event.ticksLeft - left) / TICKS * 100, 0, 100) + '%'; };
+  if (S.client) {   // 다음 상태가 올 때까지 하루 진행만 부드럽게 앞으로
+    const x = MPS.x, run = !S.over && !x.gate && Date.now() - MPS.lastFrame < 5000;
+    const g = run ? dt * (x.speed || 1) * (x.slow || 1) : 0;
+    MPS.cAcc = Math.min(tickSec * 0.98, MPS.cAcc + g);
+    S.dayFrac = clamp((S.tick + MPS.cAcc / tickSec) / TICKS, 0, 1); evBar(MPS.cAcc / tickSec);
+    if (MPS.priceHold && MPS.priceHold.until > Date.now()) S.me.price = MPS.priceHold.v;
+    return g;
+  }
+  let gdt = 0;
+  if (!S.over && !mpGateBlocked()) {
+    const slow = alive().some(k => pv(k).event) ? 0.25 : 1;   // 누구든 결정 창이 떠 있으면 거리 전체가 천천히
+    gdt = dt * speed * slow; acc += gdt;
+    while (acc >= tickSec && !S.over) {
+      acc -= tickSec; const g0 = S.g;
+      engineTick(); MPS.dirty = true;
+      if (S.g !== g0 && S.g % DPM === 0) {   // 월말: 백업을 남기고, 다 같이 결산을 확인할 때까지 멈춘다
+        mpBackup();
+        if (!S.over && S.g < MONTHS * DPM) { MPS.gate = { m: S.g / DPM, since: Date.now(), wait: [] }; acc = 0; break; }
+      }
+    }
+    S.dayFrac = clamp((S.tick + acc / tickSec) / TICKS, 0, 1); evBar(acc / tickSec);
+  }
+  mpHostSend(now);
+  return gdt;
+}
+function mpHostSend(now = performance.now()) {
+  if (!MP.sess || !MPS.tr || !S || S.client) return;
+  if (!(MPS.dirty ? now - MPS.lastSent > 150 : now - MPS.lastSent > 1000)) return;
+  MPS.lastSent = now; MPS.dirty = false;
+  const fr = makeFrame(MPS.tr, MPS.spawn); MPS.spawn = [];
+  const slow = alive().some(k => pv(k).event) ? 0.25 : 1;
+  fr.x = { speed, slow, gate: MPS.gate ? { m: MPS.gate.m, wait: MPS.gate.wait || [], left: Math.max(0, Math.ceil((SETTLE_WAIT_MS - (Date.now() - MPS.gate.since)) / 1000)) } : null };
+  MPS.rank = fr.rank; MPS.rankAt = Date.now();
+  MP.sess.send(fr);
+  if (!el('report').hidden) renderReportRank();   // 방장 결과 화면도 보낸 값과 같은 숫자로
+}
+// 탭이 가려져도(requestAnimationFrame이 멈춘다) 거리는 계속 흐르게.
+// 가려진 탭의 setInterval은 크롬에서 1분에 한 번까지 느려질 수 있어서, 시계는 Worker 타이머로 돌린다.
+function mpBgTick() {
+  if (!S || !S.players || !MP.sess) { if (MP.game && MP.sess && !S) mpNeed(); return; }
+  const now = performance.now();
+  if (!S.client && now - MPS.lastStepAt > 400) mpStep(Math.min(3, (now - MPS.lastStepAt) / 1000), now);
+  if (document.hidden || now - lastRaf > 400) { updateHUD(); mpIdleSync(); mpStatusLine(); }   // 그림이 멈춘 동안에도(가려진 탭·창) 날짜·상태 글자를 맞춰 둔다
+  if (S.client && Date.now() - MPS.lastFrame > 8000) mpNeed();
+}
+(() => {
+  try {
+    const w = new Worker(URL.createObjectURL(new Blob(['setInterval(() => postMessage(0), 250);'], { type: 'text/javascript' })));
+    w.onmessage = mpBgTick;
+  } catch (e) { setInterval(mpBgTick, 500); }
+})();
+function mpOnMsg(m) {
+  const me = mpKey(), now = Date.now();
+  if (S && S.players && !S.client) {   // 방장
+    if (m.t === 'act' && typeof m.name === 'string' && S.players[m.from]) {
+      const err = m.name === 'quit' ? (mpRetire(m.from), null) : mpAct(m.from, m.name, m.args);
+      MPS.dirty = true;
+      if (err && m.id) MP.sess.send({ t: 'ack', to: m.from, id: m.id, err: String(err).slice(0, 120) });
+    } else if (m.t === 'ok' && S.players[m.from]) { MPS.okMsg[m.from] = Math.max(MPS.okMsg[m.from] || 0, Math.min(12, m.m | 0)); }
+    else if (m.t === 'need' && S.players[m.from] && now - (MPS.fullAt[m.from] || 0) > 800) { MPS.fullAt[m.from] = now; mpSendFull(m.from); }
+    return;
+  }
+  if (m.t === 'bk') { MPS.backup = typeof m.snap === 'string' ? m.snap : null; return; }
+  if (m.t === 'ack') { if (m.to === me && m.err && m.err !== '지난 결정이다.') toast(m.err); return; }
+  if (m.t === 'full') { if (m.to === me && m.me && m.sh) mpApplyFull(m); return; }
+  if (m.t !== 'f' || !MP.game) return;
+  if (!S || !S.client) return mpNeed();
+  if (m.from !== MPS.hostKey) { MPS.hostKey = m.from; S.seq = 0; }   // 방장이 바뀌었다
+  const o = applyFrame(S, m, me);
+  MPS.x = m.x || {}; MPS.lastFrame = now; MPS.cAcc = 0;
+  if (o.need) return mpNeed(true);
+  if (MPS.priceHold && MPS.priceHold.until > now) S.me.price = MPS.priceHold.v;
+  if (o.spawn.length) hooks.spawn(o.spawn, true);
+  if (o.news) hooks.news();
+  if (o.event) {
+    const mine = S.event && S.event.key === MPS.resolvedKey && now - (MPS.resolvedAt || 0) < 3000;   // 방금 고른 결정 창이 잠깐 다시 뜨지 않게
+    if (!mine) { hooks.event(); if (S.event) hooks.sfx?.('event'); }
+  }
+  if (o.banner && !S.ended) hooks.banner(o.banner);
+  if (o.end) hooks.end();
+  if ((MPS.x.speed || 1) !== speed) syncSpeed();
+  if (o.day || o.banner || o.end) renderMpRank();
+  if (!el('report').hidden) renderReportRank();   // 끝난 뒤에도 방장이 보낸 마지막 값으로 순위를 맞춘다
+}
+function mpApplyFull(m) {
+  const first = !S || !S.client;
+  setS(clientFromFull(m, mpKey()));
+  MPS.hostKey = m.from; MPS.lastFrame = Date.now(); MPS.cAcc = 0;
+  if (first) { VIS.cust = []; VIS.queue = []; VIS.pops = []; pauses.clear(); ['eventModal', 'settleModal'].forEach(id => el(id).hidden = true); }
+  mpSharedUI();
+  if (first) toast(`같은 거리에 들어왔다 · ${dateLabel(S.g)}. 손님은 모두 같은 손님이다.`);
+}
+// 방장이 안 보인다: 남은 사람 중 가장 먼저 들어온 사람이 월말 백업에서 이어서 계산한다
+function mpHostGone(v) {
+  if (!S || !S.players || !MP.sess || S.over || !S.client) return;
+  const next = v.players.filter(p => !p.gone)[0];
+  if (!next || next.key !== mpKey()) { toast('방장 연결이 끊겼다. 다음 방장이 이어서 계산하기를 기다리는 중…'); return; }
+  if (!MPS.backup) { toast('방장이 나갔는데 이어서 계산할 백업이 없다.'); return; }
+  let s; try { s = restore(MPS.backup); } catch (e) { toast('백업을 읽지 못해 이어서 계산할 수 없다.'); return; }
+  setS(s);
+  if (!mpTakeOver(mpKey())) { toast('백업에 내 가게가 없다.'); return; }
+  MPS.tr = makeTracker(); MPS.hostKey = mpKey(); MPS.gate = null; MPS.myOk = Math.max(MPS.myOk, S.months.length); acc = 0;
+  MP.sess.promote(MPS.room || { name: S.cfg.mp.name, diff: S.cfg.diff, seed: S.cfg.seed, speed: S.cfg.mp.speed });
+  for (const k of S.order) if (k !== mpKey()) mpSendFull(k);
+  mpSharedUI();
+  toast('방장이 나가서 내가 이어서 계산한다 · 지난 월말 상태부터 다시 흐른다.');
+}
+function mpSharedQuit() {
+  if (!S || !S.players) return;
+  if (S.client) { mpSendAct('quit', []); return; }
+  mpRetire(mpKey()); MPS.dirty = true; MPS.lastSent = 0; mpHostSend(); mpBackup();   // 다음 방장이 내 가게를 닫힌 채로 이어받는다
+}
+// 순위판: 방장이 보낸 요약 + 접속 상태
+function sharedRank() {
+  if (!S || !S.players) return [];
+  let rows = S.client ? S.rank : MPS.rank;
+  if (!S.client && (!rows || Date.now() - MPS.rankAt > 700)) { rows = MPS.rank = publicRows(); MPS.rankAt = Date.now(); }
+  const pres = new Map((MP.view ? MP.view.players : []).map(p => [p.key, p]));
+  return rankRows((rows || []).map((r, i) => {
+    const p = pres.get(r.key), quit = r.ended === 'quit';
+    return { ...r, joinedAt: p ? p.joinedAt : 1e15 + i, me: r.key === mpKey(), quit, gone: quit, phase: r.ended && !quit ? 'done' : 'play', ended: quit ? null : r.ended, g: S.g,
+      idle: r.key === mpKey() ? null : !p ? 'away' : p.idle, st: p ? p.st : null };
+  }));
+}
+// 순위판 아래 한 줄: 월말 결산 대기 · 방장 연결
+function mpStatusLine() {
+  const box = el('mpSpread'); let t = '';
+  if (S && S.client && Date.now() - MPS.lastFrame > 5000) t = '방장 연결을 기다리는 중… 잠시 뒤에도 그대로면 방장이 나간 것일 수 있다.';
+  else {
+    const gt = S && S.client ? MPS.x.gate : MPS.gate ? { m: MPS.gate.m, wait: MPS.gate.wait || [], left: Math.max(0, Math.ceil((SETTLE_WAIT_MS - (Date.now() - MPS.gate.since)) / 1000)) } : null;
+    if (gt) {
+      const names = (gt.wait || []).filter(k => k !== mpKey()).map(k => (S.players[k] && S.players[k].nick) || '사장님');
+      const meWait = (gt.wait || []).includes(mpKey());
+      t = `${gt.m}월 결산 · ` + (meWait ? '결산을 확인하면 다음 달로 넘어간다' : names.length ? `${names.join(', ')} 확인 기다리는 중` : '곧 다음 달') + ` · 최대 ${gt.left}초`;
+    }
+  }
+  box.hidden = !t; box.textContent = t;
+}
+
+/* ---------- 게임 중 기권하고 나가기 (두 번 눌러야 나간다) ---------- */
+let quitArmed = 0;
+el('mpQuit').addEventListener('click', async () => {
+  if (Date.now() - quitArmed > 3000) { quitArmed = Date.now(); el('mpQuit').classList.add('armed'); el('mpQuit').textContent = '한 번 더 누르면 기권한다'; setTimeout(() => { el('mpQuit').classList.remove('armed'); el('mpQuit').textContent = '기권하고 나가기'; }, 3000); return; }
+  quitArmed = 0; el('mpQuit').classList.remove('armed'); el('mpQuit').textContent = '기권하고 나가기';
+  if (S && S.players) mpSharedQuit();
+  pauses.add('end'); await mpEnd(); el('report').hidden = true;
+  showFront('lobbyScreen'); renderLobby(); toast('기권했다. 다른 사장님 순위판에는 \'나감\'으로 남는다.');
+});
+
+/* ---------- 다시 들어오기 (새로고침·연결 끊김) ----------
+   멀티 판은 하루마다·결산 때·페이지를 닫을 때 이 브라우저에 저장한다 (게임 상태 + 방 코드 + 내 key).
+   로비에서 '다시 들어가기'를 누르면 같은 key로 그 방에 돌아가서, 다른 사람 순위판에서도 같은 사람으로 이어진다. */
+// 탭마다 따로 저장한다 (같은 브라우저 탭 두 개로 대결해도 서로 덮어쓰지 않게): localStorage 'capi.mpSave.<key>'
+// 이 탭이 어느 판이었는지는 sessionStorage에 남겨서, 새로고침하면 그 판을 고른다. 브라우저를 다시 열었으면 가장 최근 판.
+const MP_SAVE = 'capi.mpSave.', MP_SAVE_TAB = 'capi.mpTab', MP_SAVE_TTL = 3 * 3600 * 1000;
+function mpSave() {
+  if (!mpGame() || S.ended || !MP.sess.me) return;
+  try {
+    const known = (MP.view ? MP.view.rank : []).filter(p => !p.me).map(({ key, nick, face, joinedAt, phase, g, m, value, ended, grade }) => ({ key, nick, face, joinedAt, phase, g, m, value, ended, grade }));
+    const snap = S.client ? JSON.stringify({ client: true, S: { g: S.g } }) : snapshot();   // 공유 시장 사장님은 방장에게서 다시 받는다
+    localStorage.setItem(MP_SAVE + mpKey(), JSON.stringify({ v: 1, at: Date.now(), code: MP.sess.code, key: mpKey(), me: MP.sess.me, known, snap, shared: !!S.players, room: MPS.room }));
+    sessionStorage.setItem(MP_SAVE_TAB, mpKey());
+  } catch (e) { /* 저장소를 못 쓰면 건너뛴다 */ }
+}
+function mpSaveKeys() { try { return Object.keys(localStorage).filter(k => k.startsWith(MP_SAVE)); } catch (e) { return []; } }
+function mpSaveClear(key = mpKey()) { try { localStorage.removeItem(MP_SAVE + key); if (sessionStorage.getItem(MP_SAVE_TAB) === key) sessionStorage.removeItem(MP_SAVE_TAB); } catch (e) { /* 무시 */ } }
+function mpSaveRead(k) {
+  try {
+    const o = JSON.parse(localStorage.getItem(k) || 'null');
+    if (!o || o.v !== 1 || !o.code || !o.key || !o.snap || Date.now() - o.at > MP_SAVE_TTL) { localStorage.removeItem(k); return null; }
+    return o;
+  } catch (e) { return null; }
+}
+function mpSaveInfo() {
+  let tab = null; try { tab = sessionStorage.getItem(MP_SAVE_TAB); } catch (e) { /* 없음 */ }
+  if (tab) { const o = mpSaveRead(MP_SAVE + tab); if (o) return o; }
+  // 이 탭 기록이 없으면 가장 최근 판 (지금 다른 탭이 쓰고 있는 판은 하루 안에 다시 저장되므로 10초 넘게 멈춘 것만)
+  const all = mpSaveKeys().map(mpSaveRead).filter(o => o && Date.now() - o.at > 10000).sort((a, b) => b.at - a.at);
+  return all[0] || null;
+}
+function renderMpResume() {
+  const o = MP.mode && !MP.sess ? mpSaveInfo() : null, box = el('mpResumeBox');
+  box.hidden = !o; if (!o) return;
+  let g = 0; try { g = JSON.parse(o.snap).S.g; } catch (e) { /* 날짜 없이 */ }
+  const ago = Math.max(0, Math.round((Date.now() - o.at) / 60000));
+  el('mpResumeInfo').textContent = `방 ${o.code} · ${dateLabel(g)} · ${ago < 1 ? '방금' : ago + '분 전'} 저장. 다른 사장님들이 아직 그 방에 있으면 같은 순위판으로 돌아간다.`;
+}
+el('mpResumeDrop').addEventListener('click', () => { const o = mpSaveInfo(); if (o) mpSaveClear(o.key); renderMpResume(); });
+el('mpResumeGo').addEventListener('click', async () => {
+  const o = mpSaveInfo(); if (!o || MP.busy) return renderMpResume();
+  MP.busy = true; el('mpResumeGo').disabled = true;
+  let sess = null;
+  try {
+    if (o.shared) { sess = await mpResumeShared(o); return; }
+    let s; try { s = restore(o.snap); } catch (e) { mpSaveClear(o.key); renderMpResume(); throw new Error('저장된 판을 읽지 못해 지웠다.'); }
+    await stopLobbyWatch();
+    useMpKey(o.key);
+    sess = newSession(await mpTransport());
+    await sess.rejoin(o.code, o.me, o.known || []);
+    MP.sess = sess; MP.view = sess.view(); MP.game = true; gate = null;
+    setS(s);
+    VIS.cust = []; VIS.queue = []; VIS.pops = []; acc = 0;
+    pauses.clear(); if (!S.settleOpen) pauses.add('user'); speed = S.uiSpeed || 1; syncSpeed();
+    showFront(null);
+    ['report', 'ledger', 'eventModal', 'settleModal', 'guide'].forEach(id => el(id).hidden = true);
+    hooks.news(); hooks.event(); updateHUD();
+    if (S.settleOpen && S.months[S.settleOpen - 1]) hooks.banner(S.months[S.settleOpen - 1]);
+    el('mpCard').hidden = false; el('mpCode').textContent = o.code;
+    mpProgress(true); renderMpRank();
+    toast(`방 ${o.code}에 다시 들어왔다 · ${dateLabel(S.g)}. 준비되면 Space로 시간을 흐르게 하자.`);
+  } catch (e) {   // 저장은 남겨 둔다 (연결이 잠깐 안 된 것일 수 있다)
+    toast(e.message || '다시 들어가지 못했다.');
+    if (sess) await sess.leave();
+    if (MP.sess === sess) { MP.sess = null; MP.view = null; MP.game = false; }
+  }
+  finally { MP.busy = false; el('mpResumeGo').disabled = false; renderMpResume(); }
+});
+
+// 공유 시장 다시 들어가기: 방장이 있으면 사장님으로 돌아가 상태를 다시 받고, 아무도 계산하고 있지 않으면 내 저장(방장이었을 때)에서 이어서 계산한다
+async function mpResumeShared(o) {
+  await stopLobbyWatch();
+  useMpKey(o.key);
+  const sess = newSession(await mpTransport());
+  const me = { ...o.me, host: false }; delete me.room;
+  await sess.rejoin(o.code, me, o.known || []);
+  MP.sess = sess; MP.view = sess.view(); MP.game = true; gate = null;
+  Object.assign(MPS, { room: o.room, myOk: me.ok || 0, okMsg: {}, x: {}, spawn: [], gate: null, backup: null, lastFrame: Date.now(), fullAt: {}, rank: null, hostKey: null, tr: null });
+  let full = null; try { full = JSON.parse(o.snap).client ? null : o.snap; } catch (e) { full = null; }
+  if (!sess.view().host && full) {
+    setS(restore(full));
+    if (!mpTakeOver(o.key)) throw new Error('저장된 판에 내 가게가 없다.');
+    MPS.tr = makeTracker(); MPS.hostKey = o.key; acc = 0; speed = S.uiSpeed || 1;
+    sess.promote(o.room || { name: S.cfg.mp.name, diff: S.cfg.diff, seed: S.cfg.seed, speed: S.cfg.mp.speed });
+    for (const k of S.order) if (k !== o.key) mpSendFull(k);
+    mpSharedUI();
+    toast(`방 ${o.code}에 다시 들어왔다 · 아무도 계산하고 있지 않아 내가 이어서 계산한다.`);
+  } else {
+    setS(null); showFront(null);
+    ['report', 'ledger', 'eventModal', 'settleModal', 'guide'].forEach(id => el(id).hidden = true);
+    el('mpCard').hidden = false; el('mpCode').textContent = o.code;
+    mpNeed(true);
+    toast(`방 ${o.code}에 다시 들어왔다 · 방장에게서 거리 상태를 받는 중…`);
+  }
+  return sess;
+}
 el('rpMpLeave').addEventListener('click', async () => { el('report').hidden = true; await mpEnd(); showFront('lobbyScreen'); renderLobby(); });
 mpSetup();
 
@@ -1637,6 +2257,7 @@ const SYNTH = {
   shock:    { notes: [[110, 0, 0.35, 'sine', 0.12, 70], [330, 0.05, 0.2, 'triangle', 0.08], [247, 0.25, 0.3, 'triangle', 0.08]] },
   event:    { notes: [[660, 0, 0.1, 'triangle', 0.1], [880, 0.11, 0.16, 'triangle', 0.1]] },
   clear:    { notes: [[523, 0, 0.14, 'square', 0.06], [659, 0.14, 0.14, 'square', 0.06], [784, 0.28, 0.14, 'square', 0.06], [1047, 0.42, 0.45, 'square', 0.06]] },
+  taunt:    { gap: 0.6, notes: [[880, 0, 0.06, 'square', 0.035], [1175, 0.07, 0.09, 'square', 0.035]] },
   bankrupt: { notes: [[392, 0, 0.25, 'sawtooth', 0.06], [349, 0.25, 0.25, 'sawtooth', 0.06], [311, 0.5, 0.25, 'sawtooth', 0.06], [262, 0.75, 0.7, 'sawtooth', 0.06, 196]] },
 };
 let actx = null; const synthLast = {};
@@ -1708,10 +2329,13 @@ document.addEventListener('click', e => {
 
 /* ---------- 루프 ---------- */
 let last = performance.now();
+let lastRaf = 0;
 function frame(now) {
+  lastRaf = now;
   const dt = Math.min(0.1, (now - last) / 1000); last = now;
   let gdt = 0;
-  if (S && !S.ended && !isPaused()) {
+  if (S && S.players) gdt = mpStep(dt, now);
+  else if (S && !S.ended && !isPaused()) {
     const slow = S.event && S.event.ticksLeft != null ? 0.25 : 1;
     gdt = dt * speed * slow;
     acc += gdt;
@@ -1722,7 +2346,7 @@ function frame(now) {
   }
   updateVisual(gdt, dt);
   draw();
-  hudT += dt; if (hudT > 0.12) { hudT = 0; updateHUD(); syncBgm(); gateTick(); }
+  hudT += dt; if (hudT > 0.12) { hudT = 0; updateHUD(); syncBgm(); gateTick(); mpIdleSync(); if (S && S.players && MP.sess) { mpStatusLine(); if ((rankT += 1) % 6 === 0) renderMpRank(); } }
   requestAnimationFrame(frame);
 }
 syncSpeed();
