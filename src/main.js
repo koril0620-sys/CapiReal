@@ -395,6 +395,7 @@ hooks.banner = row => {
   renderPolicy();
   pauses.add('settle');
   el('settleModal').hidden = false;
+  if (S.players) el('eventModal').hidden = true;   // 공유 시장: 같이 온 결정 창은 결산을 닫으면 띄운다
   el('stOk').focus({ preventScroll: true });
   if (S.players && S.ended) { el('stOk').textContent = '확인'; }
   gate = null; mpProgress(true); mpSave();   // 멀티플레이: 이 달 말에 닿았다고 알린다
