@@ -408,11 +408,12 @@ function renderSegs(box, mix, share, prevShare) {
   }
   if (box.dataset.h !== h) { box.innerHTML = h; box.dataset.h = h; }
 }
-function closeSettle() { el('settleModal').hidden = true; pauses.delete('settle'); el('stWait').hidden = true; el('stOk').disabled = false; el('stOk').textContent = '확인하고 다음 달로'; if (S && S.settleOpen) { S.settleOpen = null; autosave(); } }
+function closeSettle() { el('settleModal').hidden = true; pauses.delete('settle'); el('stWait').hidden = true; el('stOk').disabled = false; el('stOk').textContent = '확인하고 다음 달로'; if (S && S.settleOpen) { S.settleOpen = null; autosave(); } if (S && S.players && S.event && !S.ended) hooks.event(); }
 let shownEventKey = null;
 hooks.event = () => {
   const modal = $('#eventModal');
   if (!S.event) { modal.hidden = true; pauses.delete('event'); return; }
+  if (S.players && !el('settleModal').hidden) { modal.hidden = true; return; }   // 공유 시장: 결산 창을 닫으면 그때 띄운다 (겹치지 않게)
   const ev = PEVENTS[S.event.key];
   $('#evDate').textContent = `${dateLabel(S.event.g)} · 결정 필요`;
   $('#evTitle').textContent = ev.title; $('#evBody').textContent = ev.body;
@@ -430,7 +431,8 @@ hooks.event = () => {
   modal.hidden = false;
   if (!timed) pauses.add('event');
 };
-hooks.end = () => { hooks.sfx(S.ended === 'clear' ? 'clear' : 'bankrupt'); if (!S.cfg.noSave) clearSave(); mpProgress(true); mpSaveClear(); pauses.add('end'); closeSettle(); $('#toast').innerHTML = ''; showReport(); };
+hooks.end = () => { if (S.players && !S.client) MPS.dirty = true;   // 방장: 끝난 값을 바로 한 번 더 보낸다
+  hooks.sfx(S.ended === 'clear' ? 'clear' : 'bankrupt'); if (!S.cfg.noSave) clearSave(); mpProgress(true); mpSaveClear(); pauses.add('end'); closeSettle(); $('#toast').innerHTML = ''; showReport(); };
 hooks.day = () => { autosave(); mpProgress(); mpSave(); };
 window.addEventListener('pagehide', () => { autosave(); mpSave(); });
 document.addEventListener('visibilitychange', () => { if (document.hidden) autosave(); });
@@ -1649,8 +1651,8 @@ function mpIdleSync() {
 /* ---------- 공유 시장: 한 거리에서 같은 손님을 두고 동시에 경쟁 ----------
    방장 브라우저가 거리 전체를 계산하고(engine.js S.players), 틱마다 바뀐 값을 모두에게 보낸다(mpsync.js).
    다른 사장님은 받은 상태를 그리기만 하고, 결정(가격·투자·대출·결정 창 선택 등)은 방장에게 보낸다.
-   월말 결산은 다 같이: 모두 확인하거나 SETTLE_WAIT_MS가 지나면 다음 달로. 방장이 나가면 남은 사람 중 먼저 들어온 사람이 월말 백업에서 이어서 계산한다. */
-const SETTLE_WAIT_MS = 30000;
+   월말 결산은 다 같이: 모두 확인할 때까지 거리 시간이 멈춘다 (자리 비운 사람 때문에 판이 멈추지 않게 SETTLE_WAIT_MS가 지나면 다음 달로). 방장이 나가면 남은 사람 중 먼저 들어온 사람이 월말 백업에서 이어서 계산한다. */
+const SETTLE_WAIT_MS = 90000;
 // 실서버 점검용: 주소에 ?mpdebug가 있으면 멀티 상태를 콘솔에서 볼 수 있다
 try { if (new URLSearchParams(location.search).has('mpdebug')) window.__mp = { MP, get MPS() { return MPS; }, get S() { return S; } }; } catch (e) { /* 무시 */ }
 const MPS = { okMsg: {}, hostKey: null, tr: null, gate: null, backup: null, myOk: 0, x: {}, lastFrame: 0, lastSent: 0, spawn: [], dirty: false, room: null, fullAt: {}, needAt: 0, actId: 0, cAcc: 0, lastStepAt: 0, rankAt: 0, rank: null };
@@ -1760,14 +1762,23 @@ function mpHostSend(now = performance.now()) {
   fr.x = { speed, slow, gate: MPS.gate ? { m: MPS.gate.m, wait: MPS.gate.wait || [], left: Math.max(0, Math.ceil((SETTLE_WAIT_MS - (Date.now() - MPS.gate.since)) / 1000)) } : null };
   MPS.rank = fr.rank; MPS.rankAt = Date.now();
   MP.sess.send(fr);
+  if (!el('report').hidden) renderReportRank();   // 방장 결과 화면도 보낸 값과 같은 숫자로
 }
-// 방장 탭이 가려져도(requestAnimationFrame이 멈춘다) 거리는 계속 흐르게
-setInterval(() => {
+// 탭이 가려져도(requestAnimationFrame이 멈춘다) 거리는 계속 흐르게.
+// 가려진 탭의 setInterval은 크롬에서 1분에 한 번까지 느려질 수 있어서, 시계는 Worker 타이머로 돌린다.
+function mpBgTick() {
   if (!S || !S.players || !MP.sess) { if (MP.game && MP.sess && !S) mpNeed(); return; }
   const now = performance.now();
-  if (!S.client && now - MPS.lastStepAt > 400) { mpStep(Math.min(1, (now - MPS.lastStepAt) / 1000), now); if (document.hidden) mpIdleSync(); }
+  if (!S.client && now - MPS.lastStepAt > 400) mpStep(Math.min(3, (now - MPS.lastStepAt) / 1000), now);
+  if (document.hidden) { updateHUD(); mpIdleSync(); mpStatusLine(); }   // 가려진 동안에도 날짜·상태 글자를 맞춰 둔다
   if (S.client && Date.now() - MPS.lastFrame > 8000) mpNeed();
-}, 500);
+}
+(() => {
+  try {
+    const w = new Worker(URL.createObjectURL(new Blob(['setInterval(() => postMessage(0), 250);'], { type: 'text/javascript' })));
+    w.onmessage = mpBgTick;
+  } catch (e) { setInterval(mpBgTick, 500); }
+})();
 function mpOnMsg(m) {
   const me = mpKey(), now = Date.now();
   if (S && S.players && !S.client) {   // 방장
@@ -1799,6 +1810,7 @@ function mpOnMsg(m) {
   if (o.end) hooks.end();
   if ((MPS.x.speed || 1) !== speed) syncSpeed();
   if (o.day || o.banner || o.end) renderMpRank();
+  if (!el('report').hidden) renderReportRank();   // 끝난 뒤에도 방장이 보낸 마지막 값으로 순위를 맞춘다
 }
 function mpApplyFull(m) {
   const first = !S || !S.client;
