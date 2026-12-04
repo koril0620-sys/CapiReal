@@ -1770,7 +1770,7 @@ function mpBgTick() {
   if (!S || !S.players || !MP.sess) { if (MP.game && MP.sess && !S) mpNeed(); return; }
   const now = performance.now();
   if (!S.client && now - MPS.lastStepAt > 400) mpStep(Math.min(3, (now - MPS.lastStepAt) / 1000), now);
-  if (document.hidden) { updateHUD(); mpIdleSync(); mpStatusLine(); }   // 가려진 동안에도 날짜·상태 글자를 맞춰 둔다
+  if (document.hidden || now - lastRaf > 400) { updateHUD(); mpIdleSync(); mpStatusLine(); }   // 그림이 멈춘 동안에도(가려진 탭·창) 날짜·상태 글자를 맞춰 둔다
   if (S.client && Date.now() - MPS.lastFrame > 8000) mpNeed();
 }
 (() => {
@@ -2098,7 +2098,9 @@ document.addEventListener('click', e => {
 
 /* ---------- 루프 ---------- */
 let last = performance.now();
+let lastRaf = 0;
 function frame(now) {
+  lastRaf = now;
   const dt = Math.min(0.1, (now - last) / 1000); last = now;
   let gdt = 0;
   if (S && S.players) gdt = mpStep(dt, now);
