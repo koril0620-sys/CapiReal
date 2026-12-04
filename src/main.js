@@ -571,22 +571,6 @@ hooks.event = () => {
   modal.hidden = false;
   if (!timed) pauses.add('event');
 };
-// 선택지 결과 미리보기: 확률 막대 + 결과별 확률 (확률표는 engine.js PEVENTS의 odds·sure)
-function oddsView(o) {
-  const w = document.createElement('div'); w.className = 'odds';
-  const rows = o.odds || [[1, o.sure || '결과 정해짐', 0]];
-  if (o.odds) {
-    const bar = document.createElement('div'); bar.className = 'obar';
-    for (const [p, , tone] of rows) { const seg = document.createElement('i'); seg.className = 't' + tone; seg.style.flex = String(p); bar.append(seg); }
-    w.append(bar);
-  }
-  for (const [p, txt, tone] of rows) {
-    const r = document.createElement('div'); r.className = 'orow t' + tone;
-    const pc = document.createElement('b'); pc.textContent = o.odds ? Math.round(p * 100) + '%' : '확실';
-    r.append(pc, ' ' + txt); w.append(r);
-  }
-  return w;
-}
 hooks.end = () => { hooks.sfx(S.ended === 'clear' ? 'clear' : 'bankrupt'); if (!S.cfg.noSave) clearSave(); mpProgress(true); pauses.add('end'); closeSettle(); $('#toast').innerHTML = ''; showReport(); };
 hooks.day = () => { autosave(); mpProgress(); };
 window.addEventListener('pagehide', autosave);
@@ -965,6 +949,22 @@ wireAi('stAiBtn', 'stAi', () => monthPayload(lastSettleRow), 'month', () => `${l
 wireAi('rpAiBtn', 'rpAi', () => finalPayload(evaluate()), 'final', () => el('rpBrief').textContent);
 wireAi('liveAiBtn', 'liveAi', livePayload, 'live', () => { const pm = projectedMonth(); return `이번 달 예상 영업이익 ${fmtS(pm.opEst)}, 오늘 점유율 ${pct(S.lastShare ?? 0.5)}. 경쟁사 가격과 내 원가를 나란히 보자.`; });
 function resetAi(btnId, boxId, label) { const b = el(btnId); b.hidden = false; b.disabled = false; b.textContent = label; el(boxId).hidden = true; el(boxId).textContent = ''; }
+// 선택지 결과 미리보기: 확률 막대 + 결과별 확률 (확률표는 engine.js PEVENTS의 odds·sure)
+function oddsView(o) {
+  const w = document.createElement('div'); w.className = 'odds';
+  const rows = o.odds || [[1, o.sure || '결과 정해짐', 0]];
+  if (o.odds) {
+    const bar = document.createElement('div'); bar.className = 'obar';
+    for (const [p, , tone] of rows) { const seg = document.createElement('i'); seg.className = 't' + tone; seg.style.flex = String(p); bar.append(seg); }
+    w.append(bar);
+  }
+  for (const [p, txt, tone] of rows) {
+    const r = document.createElement('div'); r.className = 'orow t' + tone;
+    const pc = document.createElement('b'); pc.textContent = o.odds ? Math.round(p * 100) + '%' : '확실';
+    r.append(pc, ' ' + txt); w.append(r);
+  }
+  return w;
+}
 
 /* ---------- 결과 리포트 ---------- */
 function showReport() {
