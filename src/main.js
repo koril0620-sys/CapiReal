@@ -662,6 +662,28 @@ function renderLedger() {
   for (const it of [...S.log].reverse()) { const d = document.createElement('div'); d.className = 'k-' + it.kind; const a = document.createElement('span'); a.textContent = dateLabel(it.g); const b = document.createElement('span'); b.textContent = it.text; d.append(a, b); log.append(d); }
 }
 
+/* ---------- 누를 수 없는 버튼의 이유 말풍선 ----------
+   비활성 버튼은 마우스 이벤트를 받지 않는 브라우저가 있어, 마우스가 움직일 때 :hover 상태로 찾는다.
+   말풍선은 body에 붙여서 카드 경계·겹침에 가리지 않게 한다. */
+(() => {
+  const tip = document.createElement('div'); tip.id = 'whyTip'; tip.hidden = true; tip.setAttribute('role', 'tooltip'); document.body.append(tip);
+  let raf = 0;
+  document.addEventListener('mousemove', () => {
+    if (raf) return;
+    raf = requestAnimationFrame(() => {
+      raf = 0;
+      const t = [...document.querySelectorAll('[data-why]:hover')].pop();
+      if (!t || !t.dataset.why) { tip.hidden = true; return; }
+      tip.textContent = t.dataset.why; tip.hidden = false;
+      const r = t.getBoundingClientRect(), w = tip.offsetWidth, h = tip.offsetHeight;
+      const x = Math.min(Math.max(8, r.left + r.width / 2 - w / 2), innerWidth - w - 8);
+      const y = r.top - h - 6 >= 8 ? r.top - h - 6 : r.bottom + 6;
+      tip.style.left = x + 'px'; tip.style.top = y + 'px';
+    });
+  }, { passive: true });
+  addEventListener('scroll', () => { tip.hidden = true; }, { passive: true, capture: true });
+})();
+
 /* ---------- AI 조언 (서버 /api/advisor) ----------
    AI가 들어가는 자리: month(월말 결산) · final(결과 화면) · event(결정 이벤트 창) · live(진행 중 조언자 카드).
    키·모델·공급자는 서버 환경변수로만 정한다 (README 'AI 조언 설정'). 키가 없으면 각 자리에 기본 브리핑이 나온다. */
@@ -674,8 +696,9 @@ async function checkAi() {
   } catch (e) { Object.assign(AI, { ready: false, reason: 'NO_SERVER' }); }
   el('aiStatus').textContent = AI.ready ? `AI 조언 연결됨 (${AI.model}) · 10분에 12번까지` : 'AI 조언 아직 연결 안 됨 · 버튼을 누르면 기본 브리핑이 나온다';
 }
-checkAi();
+// 게임을 시작할 때는 AI에 연결하지 않는다. 조언 버튼을 처음 누를 때 한 번만 확인한다.
 async function askAdvisor(kind, data) {
+  if (AI.ready === null) await checkAi();
   if (AI.ready === false) throw new Error(AI.reason || 'NO_KEY');   // 연결 안 된 걸 이미 알면 서버를 부르지 않는다
   const ctrl = new AbortController(), timer = setTimeout(() => ctrl.abort(), 25000);
   try {
@@ -936,8 +959,9 @@ renderAlloc();
     add('목표: ' + v.goal);
     for (const x of v.perks || []) add('＋ ' + x, 'ct-perk');
     for (const x of v.limits || []) add('－ ' + x, 'ct-limit');
-    if (v.fail) { add('실패: ' + v.fail); add('보상: 성공하면 최종 등급 +1'); }
-    if (v.concept) add('경제 개념: ' + v.concept, 'ct-concept');
+    // 실패 조건은 마우스를 올리면 보인다 (시작 화면을 한 화면에 담으려고 카드에는 한 줄로 줄인다)
+    if (v.fail) b.title = `실패: ${v.fail}\n보상: 성공하면 최종 등급 +1`;
+    if (v.concept) add(`성공 시 등급 +1 · 경제 개념: ${v.concept}`, 'ct-concept');
     b.append(t, lines);
     b.addEventListener('click', () => { pick.contract = k; box.querySelectorAll('.opt').forEach(o => o.setAttribute('aria-pressed', String(o === b))); });
     box.append(b);
