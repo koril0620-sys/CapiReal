@@ -139,3 +139,20 @@ test('등급 기준: 같은 거리에서 모두가 아무것도 안 했을 때�
   let guard = 0; while (!S.over && guard++ < 20000) engineTick();
   for (const k of S.order) withP(k, () => { const r = evaluate(); assert.ok(Math.abs(r.edge) < 1, `${k} edge ${r.edge}`); });
 });
+
+test('온라인 리뷰: 품질이 같은 플레이어 가게는 자리 순서와 관계없이 모두 브랜드 +5', async () => {
+  const { runScheduled } = await import('../src/engine.js');
+  quiet(); mpNewGame(cfg(), P3, 'b');
+  for (const r of S.rivals) r.Q = 1;
+  pv('a').me.Q = 6; pv('b').me.Q = 6; pv('c').me.Q = 5;
+  const before = Object.fromEntries(S.order.map(k => [k, pv(k).me.B]));
+  runScheduled({ kind: 'review' });
+  assert.equal(pv('a').me.B - before.a, 5);
+  assert.equal(pv('b').me.B - before.b, 5, '화면 주인이 아니고 첫 자리도 아니지만 품질이 같으면 받는다');
+  assert.equal(pv('c').me.B - before.c, 0);
+  // 경쟁사가 더 높으면 경쟁사가 받는다
+  quiet(); mpNewGame(cfg(), P3, 'a');
+  const rv = S.rivals.find(r => r.state === 'open'); rv.Q = 9; const rb = rv.B;
+  const b0 = pv('a').me.B; runScheduled({ kind: 'review' });
+  assert.equal(rv.B - rb, 5); assert.equal(pv('a').me.B, b0);
+});

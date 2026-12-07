@@ -62,15 +62,22 @@ test('현금이 모자라면 도박 선택지는 고를 수 없다', () => {
   assert.ok(S.event);
 });
 
-test('공세 대응의 끝장 가격전: 이기면 상대 공세가 곧 끝나고, 지면 8일간 판매가 −30%', () => {
+test('공세 대응의 끝장 가격전: 이기면 상대 공세가 곧 끝나고, 지면 5일간 판매가 −25%', () => {
   let win = 0, lose = 0;
   for (let seed = 1; seed <= 30; seed++) {
     const S = fresh(seed); E.startAttack(S.main, 0.85, 6, '할인 15%');
     const idx = E.PEVENTS.counter.options.findIndex(o => o.gamble);
     E.resolveEvent(idx, false);
     const war = S.effects.find(e => e.key === 'priceWar');
-    if (war) { lose++; assert.equal(war.priceMul, 0.7); assert.equal(S.main.attackLeft, 6); }
+    if (war) { lose++; assert.equal(war.priceMul, 0.75); assert.equal(S.main.attackLeft, 6); }
     else { win++; assert.equal(S.main.attackLeft, 1); assert.ok(S.effects.some(e => e.key === 'priceWarWin')); }
   }
   assert.ok(win > 0 && lose > 0);
+});
+
+test('부정 선택지(서류 부풀리기)는 기대 현금이 손해다', () => {
+  const o = E.PEVENTS.subsidy.options.find(x => x.gamble);
+  const cash = [10000000, 0, -10000000];
+  const ev = o.odds.reduce((s, [p], i) => s + p * cash[i], 0) - o.cost;
+  assert.ok(ev < -2000000, `기대 현금 ${ev}`);
 });
