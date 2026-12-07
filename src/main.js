@@ -8,6 +8,8 @@ import { myPrice, myCostMul, choicesReview, mpNewGame, act as mpAct, alive, pv, 
 import { makeTracker, makeFrame, makeFull, clientFromFull, applyFrame, publicRows, settleWaiting } from './mpsync.js';
 import { initChoices, renderChoices, renderPolicy, renderReview, choicesState } from './choices.js';
 import { lightOn, stepLight, litShown } from './lights.js';
+import { px as pxIcon } from './pixicons.js';
+import 'galmuri/dist/galmuri.css';
 
 const $ = s => document.querySelector(s);
 
@@ -1162,35 +1164,45 @@ function drawChart() {
 
 /* ---------- 시작 화면 ---------- */
 const pick = { diff: 'basic', adv: 'analyst', contract: 'none', alloc: { q: 5, b: 5 } };
-function buildOpts(boxId, src, key, sub) {
-  const box = el(boxId); box.innerHTML = '';
-  for (const [k, v] of Object.entries(src)) {
-    const b = document.createElement('button'); b.type = 'button'; b.className = 'opt'; b.id = `${key}-${k}`; b.setAttribute('aria-pressed', String(pick[key] === k));
-    const t = document.createElement('b'); t.textContent = sub ? `${v.name} · ${v[sub]}` : v.name; const s = document.createElement('small'); s.textContent = v.desc;
-    b.append(t, s);
-    b.addEventListener('click', () => { pick[key] = k; box.querySelectorAll('.opt').forEach(o => o.setAttribute('aria-pressed', String(o === b))); });
+// 난도: 상대 대표 얼굴 + 이름 + 별. 자세한 조건은 올리면 보인다
+const DIFF_STARS = { basic: '★☆☆', hard: '★★☆', extreme: '★★★' };
+(() => {
+  const box = el('optDiff'); box.innerHTML = '';
+  for (const [k, v] of Object.entries(DIFF)) {
+    const c = RIVAL_CEO[k] || RIVAL_CEO.basic;
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'diff-tile' + (k === 'extreme' ? ' x' : ''); b.id = `diff-${k}`;
+    b.setAttribute('aria-pressed', String(pick.diff === k)); b.dataset.why = `${v.name}: ${v.desc.replace(/ · /g, '\n')}`;
+    const im = document.createElement('img'); im.src = c.img; im.alt = ''; im.width = 72; im.height = 72;
+    const t = document.createElement('b'); t.textContent = v.name;
+    const st = document.createElement('span'); st.className = 'stars'; st.textContent = DIFF_STARS[k] || '';
+    b.append(im, t, st);
+    b.addEventListener('click', () => { pick.diff = k; box.querySelectorAll('.diff-tile').forEach(o => o.setAttribute('aria-pressed', String(o === b))); renderRivalPreview(); });
     box.append(b);
   }
-}
-buildOpts('optDiff', DIFF, 'diff');
+})();
 function renderRivalPreview() {
   const c = RIVAL_CEO[pick.diff] || RIVAL_CEO.basic, box = el('rvPreview'); box.innerHTML = '';
-  const im = document.createElement('img'); im.src = c.img; im.alt = ''; im.width = 32; im.height = 32;
-  const t = document.createElement('span'); t.textContent = `첫 상대: 뉴웨이브 상사 대표 ${c.name} — ${c.tag}. “${c.lines.start[0]}” (3~5월쯤부터 새 경쟁사가 하나씩 들어온다. 뉴웨이브 능력치와 시기는 시장마다 다르다)`;
-  box.append(im, t);
+  const n = document.createElement('b'); n.textContent = c.name;
+  const t = document.createElement('span'); t.textContent = `“${c.lines.start[0]}”`;
+  box.append(n, t);
 }
-el('optDiff').addEventListener('click', () => setTimeout(renderRivalPreview, 0));
 renderRivalPreview();
 
-// 시작 투자 포인트 10점: 품질 1점 = +0.2, 브랜드 1점 = +3
+// 시작 투자 포인트 10점
 const ALLOC_TOTAL = 10;
+function cells(id, n, max = ALLOC_TOTAL) {
+  const box = el(id); if (box.children.length !== max) box.innerHTML = '<i></i>'.repeat(max);
+  [...box.children].forEach((c, i) => c.classList.toggle('on', i < n));
+}
 function renderAlloc() {
   const a = pick.alloc, left = ALLOC_TOTAL - a.q - a.b;
   el('aQ').textContent = a.q; el('aB').textContent = a.b;
-  el('aQNote').textContent = `품질 5.0 → ${(5 + ALLOC_Q * a.q).toFixed(1)} · 시작 설계라 원가는 그대로`;
-  el('aBNote').textContent = `브랜드 30 → ${Math.round(30 + ALLOC_B * a.b)} · 매달 조금씩 줄어든다`;
+  el('aQNote').textContent = `5.0 → ${(5 + ALLOC_Q * a.q).toFixed(1)}`;
+  el('aBNote').textContent = `30 → ${Math.round(30 + ALLOC_B * a.b)}`;
+  cells('aQBar', a.q); cells('aBBar', a.b);
   el('aQm').disabled = a.q <= 0; el('aBm').disabled = a.b <= 0; el('aQp').disabled = left <= 0; el('aBp').disabled = left <= 0;
-  el('aLeft').textContent = `1점 = 품질 +${ALLOC_Q} 또는 브랜드 +${ALLOC_B} (10점을 한쪽에 몰면 품질 투자·마케팅 한 번쯤) · 남은 포인트 ${left}` + (left > 0 ? ' (남기면 사라진다)' : '');
+  el('aLeft').textContent = left > 0 ? `남은 ${left}` : '10';
+  el('alloc').dataset.why = `1점 = 품질 +${ALLOC_Q} 또는 브랜드 +${ALLOC_B}\n품질은 시작 설계라 원가 그대로, 브랜드는 매달 조금씩 줄어든다` + (left > 0 ? '\n남긴 포인트는 사라진다' : '');
 }
 [['aQm', 'q', -1], ['aQp', 'q', 1], ['aBm', 'b', -1], ['aBp', 'b', 1]].forEach(([id, k, dv]) => el(id).addEventListener('click', () => {
   const a = pick.alloc, nv = a[k] + dv;
@@ -1198,22 +1210,22 @@ function renderAlloc() {
   a[k] = nv; renderAlloc();
 }));
 renderAlloc();
+// 경영 계약: 아이콘 + 짧은 이름. 목표·혜택·제약·실패 조건은 올리면 보인다
+const CON_ICON = { none: 'flag', nodebt: 'bank', premium: 'star', expand: 'bolt' };
+const CON_SHORT = { none: '없음', nodebt: '무차입', premium: '프리미엄', expand: '불황 확장' };
 (() => {
   const box = el('optCon'); box.innerHTML = '';
   for (const [k, v] of Object.entries(CONTRACTS)) {
-    const b = document.createElement('button'); b.type = 'button'; b.className = 'opt'; b.id = `contract-${k}`; b.setAttribute('aria-pressed', String(pick.contract === k));
-    const t = document.createElement('b'); t.textContent = v.name;
-    if (v.tag) { const tg = document.createElement('span'); tg.className = 'ct-tag'; tg.textContent = v.tag; t.append(tg); }
-    const lines = document.createElement('span'); lines.className = 'lines';
-    const add = (txt, cls) => { const s = document.createElement('small'); s.textContent = txt; if (cls) s.className = cls; lines.append(s); };
-    add('목표: ' + v.goal);
-    for (const x of v.perks || []) add('＋ ' + x, 'ct-perk');
-    for (const x of v.limits || []) add('－ ' + x, 'ct-limit');
-    // 실패 조건은 마우스를 올리면 보인다 (시작 화면을 한 화면에 담으려고 카드에는 한 줄로 줄인다)
-    if (v.fail) b.title = `실패: ${v.fail}\n보상: 성공하면 최종 등급 +1`;
-    if (v.concept) add(`성공 시 등급 +1 · 경제 개념: ${v.concept}`, 'ct-concept');
-    b.append(t, lines);
-    b.addEventListener('click', () => { pick.contract = k; box.querySelectorAll('.opt').forEach(o => o.setAttribute('aria-pressed', String(o === b))); });
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'con-tile'; b.id = `contract-${k}`; b.setAttribute('aria-pressed', String(pick.contract === k));
+    const why = [`${v.name}${v.tag ? ' · ' + v.tag : ''}`, '목표: ' + v.goal];
+    for (const x of v.perks || []) why.push('＋ ' + x);
+    for (const x of v.limits || []) why.push('－ ' + x);
+    if (v.fail) why.push('실패: ' + v.fail, '성공하면 최종 등급 +1' + (v.concept ? ` · ${v.concept}` : ''));
+    b.dataset.why = why.join('\n');
+    b.innerHTML = pxIcon(CON_ICON[k] || 'flag', 20);
+    const t = document.createElement('span'); t.textContent = CON_SHORT[k] || v.name; b.append(t);
+    b.setAttribute('aria-label', v.name);
+    b.addEventListener('click', () => { pick.contract = k; box.querySelectorAll('.con-tile').forEach(o => o.setAttribute('aria-pressed', String(o === b))); });
     box.append(b);
   }
 })();

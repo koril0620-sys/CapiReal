@@ -6,7 +6,7 @@
 <title>캐피리얼 실시간 상점가</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Do+Hyeon&family=IBM+Plex+Sans+KR:wght@400;500;600&family=JetBrains+Mono:wght@400;600&display=swap">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Do+Hyeon&family=IBM+Plex+Sans+KR:wght@400;500;600&family=Press+Start+2P&display=swap">
 <style>
 :root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
 body{margin:0}
@@ -15,12 +15,16 @@ body{margin:0}
 <style>
 /* Layout: 상단 시계 줄 / 왼쪽 거리 장면 + 뉴스 + 조작 / 오른쪽 계기판. 폰에서는 한 열로 쌓인다. 밤 시장 한 가지 색 세계로 고정. */
 :root{
-  --ink:#121826; --panel:#1a2232; --panel-2:#222c40; --line:#2f3b52; --fg:#ece6d6; --muted:#98a2b6;
-  --me:#f0b44c; --me-soft:rgba(240,180,76,.14); --rival:#a495ff; --rival-soft:rgba(164,149,255,.14);
-  --good:#6ccb9b; --warn:#eaa53c; --bad:#f2675f;
-  --display:'Do Hyeon','IBM Plex Sans KR',system-ui,sans-serif;
-  --body:'IBM Plex Sans KR',system-ui,-apple-system,'Malgun Gothic',sans-serif;
-  --mono:'JetBrains Mono',ui-monospace,'SFMono-Regular',Consolas,monospace;
+  /* 캐피로그 테마: 검정 + 초록, 굵은 픽셀 테두리, 픽셀 한글(Galmuri) */
+  --ink:#000; --panel:#0B1A10; --panel-2:#122a1a; --line:#1FA84A; --fg:#E8F5EA; --muted:#7f9c87;
+  --me:#3DFF6E; --me-soft:rgba(61,255,110,.12); --rival:#FF4B5C; --rival-soft:rgba(255,75,92,.14);
+  --good:#3DFF6E; --warn:#FFD23F; --bad:#FF4B5C; --gold:#FFD23F; --me-dark:#0b5a22;
+  --display:'Galmuri11','Malgun Gothic',system-ui,sans-serif;
+  --body:'Galmuri11','Malgun Gothic',system-ui,sans-serif;
+  --mono:'GalmuriMono11',ui-monospace,Consolas,monospace;
+  --pixel:'Press Start 2P','GalmuriMono11',monospace;
+  --px-frame:0 -4px 0 0 var(--line),0 4px 0 0 var(--line),-4px 0 0 0 var(--line),4px 0 0 0 var(--line);
+  --px-hot:0 -4px 0 0 var(--me),0 4px 0 0 var(--me),-4px 0 0 0 var(--me),4px 0 0 0 var(--me),0 0 22px 4px rgba(61,255,110,.3);
   color-scheme: dark;
 }
 html,body{background:var(--ink);color:var(--fg)}
@@ -342,19 +346,6 @@ footer{color:var(--muted);font-size:12px;max-width:1180px;margin:4px auto 0}
 #roomStart:disabled{opacity:.45;cursor:not-allowed}
 #entryScreen h2,#modeScreen h2,#lobbyScreen h2,#roomScreen h2{word-break:keep-all}
 @media (max-width:480px){.code-in{font-size:18px;letter-spacing:.2em;padding:9px 10px}.room-code{font-size:24px;letter-spacing:.18em}.entry-sign{font-size:34px}.mode-card{min-height:0}.mini-alloc{grid-template-columns:auto auto 2ch auto;row-gap:8px}.mini-alloc span:nth-of-type(2){justify-self:start}}
-/* 시작 화면: 스크롤 없이 한 화면에 (넓은 시트 · 촘촘한 간격 · 계약 카드 요약) */
-#startScreen{padding-top:12px;padding-bottom:12px}
-#startScreen .sheet{width:min(1120px,100%);gap:10px;padding:16px 20px}
-#startScreen .sheet h2{font-size:24px}
-#startScreen .hero-sub{max-width:none;font-size:13px}
-#startScreen .opt{padding:8px 10px}
-#startScreen #optDiff .opt small{font-size:11.5px;line-height:1.35}
-#startScreen .rv-preview{margin-top:6px;font-size:12px}
-#startScreen #optCon{grid-template-columns:repeat(4,minmax(0,1fr))}
-#startScreen #optCon .opt small{font-size:11.5px;line-height:1.35}
-#startScreen .alloc-row{padding:6px 12px}
-#startScreen .start-bottom{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px 16px;align-items:end}
-@media (max-width:860px){#startScreen #optCon{grid-template-columns:repeat(2,minmax(0,1fr))}#startScreen .start-bottom{grid-template-columns:minmax(0,1fr)}}
 /* 누를 수 없는 버튼: 마우스를 올리면 이유를 보여 준다 */
 #whyTip{position:fixed;z-index:200;max-width:260px;background:#0b0f19;color:var(--fg);border:1px solid var(--line);border-radius:8px;padding:6px 9px;font-size:12px;line-height:1.4;pointer-events:none;box-shadow:0 4px 14px rgba(0,0,0,.45)}
 .adv-fixed{display:grid;gap:2px;background:var(--me-soft);border:1px solid rgba(240,180,76,.4);border-radius:10px;padding:10px 12px}
@@ -440,6 +431,77 @@ footer{color:var(--muted);font-size:12px;max-width:1180px;margin:4px auto 0}
 .face-sw[aria-pressed=true],.face-opt[aria-pressed=true]{border-color:var(--me);box-shadow:0 0 0 2px rgba(240,180,76,.25)}
 .sound-panel{position:absolute;right:0;top:calc(100% + 6px);z-index:60;min-width:200px;display:grid;gap:8px;padding:10px 12px;background:var(--panel);border:1px solid var(--line);border-radius:10px;box-shadow:0 8px 24px rgba(0,0,0,.4)}
 .sound-vol{display:grid;grid-template-columns:auto 1fr auto;gap:8px;align-items:center;font-size:12.5px;color:var(--muted)}
+
+/* ===== 캐피로그 테마 공통 ===== */
+*,*::before,*::after{border-radius:0!important}
+body{-webkit-font-smoothing:none;font-smooth:never}
+img{image-rendering:pixelated}
+#whyTip{white-space:pre-line;border:2px solid var(--line);background:#000}
+.px-num{font-family:var(--pixel);font-size:12px;color:var(--me)}
+.px-btn{background:#000;border:2px solid var(--line);color:var(--me);padding:6px 12px;font-size:13px;line-height:1.2}
+.px-btn:hover:not(:disabled){border-color:var(--me)}
+.px-btn[aria-pressed="true"]{background:var(--panel-2);border-color:var(--me);box-shadow:0 0 10px rgba(61,255,110,.4)}
+.px-btn:disabled{opacity:.35;cursor:not-allowed}
+.px-panel{background:var(--panel);box-shadow:var(--px-frame);padding:18px 20px;display:flex;flex-direction:column;gap:12px;min-width:0}
+.px-panel h4{margin:0;font-size:12px;color:var(--line);letter-spacing:.06em;font-weight:400}
+.px-panel h4 small{color:var(--muted);margin-left:6px;font-size:11px}
+.px-go{background:var(--me);color:#000;border:0;font-weight:700;font-size:18px;padding:16px 28px;box-shadow:0 6px 0 var(--me-dark),0 0 26px rgba(61,255,110,.45)}
+.px-go:hover{filter:brightness(1.08)}
+.px-go:active{transform:translateY(4px);box-shadow:0 2px 0 var(--me-dark)}
+svg.px{display:block;flex:none}
+
+/* ===== 시작 화면 (A안 배치 · B안 톤) ===== */
+#startScreen{background:linear-gradient(rgba(0,0,0,.8),rgba(0,0,0,.95)),url(/img/capirogue/bg_stable.jpg) center/cover no-repeat,#000;place-items:center}
+.start-wrap{width:min(1080px,100%);display:grid;gap:22px;margin:auto 0}
+#startScreen .sheet-top{margin:0}
+.start-logo{display:grid;justify-items:center;gap:12px;margin-top:-10px}
+.start-logo b{font-family:var(--pixel);font-weight:400;font-size:clamp(30px,5vw,48px);color:var(--me);text-shadow:5px 5px 0 var(--me-dark),0 0 24px rgba(61,255,110,.5);letter-spacing:.02em}
+.start-logo small{color:var(--line);letter-spacing:.3em;font-size:13px}
+.start-panels{display:grid;grid-template-columns:1fr 1fr;gap:28px;align-items:stretch}
+@media (max-width:860px){.start-panels{grid-template-columns:minmax(0,1fr)}}
+.diff-tiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.diff-tile{background:#000;border:2px solid var(--line);padding:10px 6px 8px;display:grid;justify-items:center;gap:4px;opacity:.75}
+.diff-tile img{width:72px;height:72px;image-rendering:pixelated}
+.diff-tile b{font-size:15px}
+.diff-tile .stars{color:var(--gold);font-size:12px;letter-spacing:2px}
+.diff-tile.x b{color:var(--rival)}
+.diff-tile[aria-pressed="true"]{opacity:1;border-color:var(--me);background:var(--panel-2);box-shadow:0 0 14px rgba(61,255,110,.35)}
+.diff-tile[aria-pressed="true"] b{color:var(--me)}
+.diff-tile.x[aria-pressed="true"]{border-color:var(--rival);box-shadow:0 0 14px rgba(255,75,92,.35)}
+.diff-tile.x[aria-pressed="true"] b{color:var(--rival)}
+.diff-tile:hover{opacity:1}
+.rv-say{font-size:12px;color:var(--muted);min-height:1.4em}
+.rv-say b{color:var(--rival);font-weight:400;margin-right:6px}
+.con-tiles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px}
+.con-tile{background:#000;border:2px solid var(--line);color:var(--fg);padding:10px 4px;display:grid;justify-items:center;gap:6px;font-size:12.5px;color:var(--me)}
+.con-tile span{color:var(--fg)}
+.con-tile:hover{border-color:var(--me)}
+.con-tile[aria-pressed="true"]{background:var(--panel-2);border-color:var(--me);box-shadow:0 0 12px rgba(61,255,110,.4)}
+.con-tile[aria-pressed="true"] span{color:var(--me)}
+#startScreen .alloc{display:grid;gap:14px;grid-template-columns:minmax(0,1fr)}
+#startScreen .alloc-row{display:grid;gap:8px;background:none;border:0;padding:0;justify-content:stretch}
+.alloc-head{display:flex;align-items:center;gap:10px}
+.alloc-head b{font-size:15px;font-weight:400}
+.alloc-head small{color:var(--muted);font-size:12px;margin-right:auto}
+#startScreen .stepper{display:flex;align-items:center;gap:8px}
+#startScreen .stepper .px-btn{padding:2px 10px;font-size:16px}
+#startScreen .stepper .px-num{min-width:2ch;text-align:center;font-size:14px}
+.cells{display:grid;grid-template-columns:repeat(10,1fr);gap:4px}
+.cells i{height:14px;background:#0f2416}
+.cells i.on{background:var(--me);box-shadow:0 0 6px rgba(61,255,110,.5)}
+#startScreen .seed{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+#startScreen .seg-toggle .px-btn{padding:8px 14px}
+#startScreen .seg-toggle .px-btn+.px-btn{border-left:0}
+.seed-num{display:flex;gap:8px;flex:1;min-width:160px}
+#startScreen #seedIn{flex:1;min-width:0;width:auto;background:#000;border:2px solid var(--line);color:var(--me);font-family:var(--pixel);font-size:13px;padding:9px 12px}
+.start-adv{display:flex;gap:12px;align-items:center;margin-top:auto;padding-top:12px;border-top:2px solid #0f2416}
+.start-adv img{border:2px solid var(--line);background:#000}
+.start-adv b{display:block;font-weight:400;color:var(--me);font-size:14px}
+.start-adv span{font-size:12px;color:var(--muted)}
+.start-bottom{display:flex;justify-content:space-between;align-items:center;gap:16px;flex-wrap:wrap}
+#startScreen .me-mini img{width:44px;height:44px;border:2px solid var(--line)}
+#startScreen .me-mini b{font-size:16px}
+#startScreen .px-go{min-width:min(340px,100%)}
 </style>
 </head>
 <body>
@@ -708,28 +770,35 @@ footer{color:var(--muted);font-size:12px;max-width:1180px;margin:4px auto 0}
 </div>
 
 <div class="overlay" id="startScreen" hidden>
-  <div class="sheet">
-    <div class="sheet-top"><button class="link-btn" type="button" id="startBack">← 모드 선택</button><div class="me-mini" id="startMe"></div></div>
-    <div>
-      <h2>캐피리얼 · 실시간 상점가</h2>
-      <p class="hero-sub">같은 거리의 경쟁사와 12개월을 버틴다. 가격·품질·브랜드를 바꾸면 손님 흐름이 바로 달라지고, 투자 효과는 며칠 뒤에 도착한다. 어떤 전략이 맞는지는 알려주지 않는다.</p>
+  <div class="start-wrap">
+    <div class="sheet-top"><button class="px-btn" type="button" id="startBack">◀ 모드</button></div>
+    <div class="start-logo"><b>CapiReal</b><small>실시간 상점가 · 12개월</small></div>
+    <div class="start-panels">
+      <section class="px-panel">
+        <h4>› 난도</h4>
+        <div class="diff-tiles" id="optDiff"></div>
+        <div class="rv-say" id="rvPreview"></div>
+        <h4>› 경영 계약 <small>올리면 자세히</small></h4>
+        <div class="con-tiles" id="optCon"></div>
+      </section>
+      <section class="px-panel">
+        <h4>› 시작 투자 <span class="px-num" id="aLeft"></span></h4>
+        <div class="alloc" id="alloc">
+          <div class="alloc-row"><div class="alloc-head"><b>품질</b><small id="aQNote"></small><span class="stepper"><button type="button" class="px-btn" id="aQm" aria-label="품질 포인트 빼기">−</button><span class="px-num" id="aQ">5</span><button type="button" class="px-btn" id="aQp" aria-label="품질 포인트 더하기">+</button></span></div><div class="cells" id="aQBar"></div></div>
+          <div class="alloc-row"><div class="alloc-head"><b>브랜드</b><small id="aBNote"></small><span class="stepper"><button type="button" class="px-btn" id="aBm" aria-label="브랜드 포인트 빼기">−</button><span class="px-num" id="aB">5</span><button type="button" class="px-btn" id="aBp" aria-label="브랜드 포인트 더하기">+</button></span></div><div class="cells" id="aBBar"></div></div>
+        </div>
+        <h4>› 시장</h4>
+        <div class="seed">
+          <div class="seg-toggle" role="group" aria-label="시장 고르기"><button type="button" class="px-btn" id="mkNum" aria-pressed="true">번호</button><button type="button" class="px-btn" id="mkRand" aria-pressed="false">랜덤</button></div>
+          <span id="seedNumBox" class="seed-num"><input id="seedIn" inputmode="numeric" maxlength="6" value="1024" aria-label="시장 번호(시드)"><button class="px-btn" type="button" id="seedRnd" data-why="번호 하나 뽑기">🎲</button></span>
+          <span id="seedRandNote" class="note" hidden>끝나면 시장 번호를 알려 준다</span>
+        </div>
+        <div class="start-adv" data-why="조언자 · 분석가(Analyst)&#10;게임 상태 수치를 근거로 조언한다. 정답 전략은 알려 주지 않는다."><img src="/img/capirogue/advisor_analyst.png" alt="" width="56" height="56"><div><b>분석가</b><span>“숫자는 거짓말을 안 합니다.”</span></div></div>
+      </section>
     </div>
-    <div><h4>난도</h4><div class="opts" id="optDiff"></div><div class="rv-preview" id="rvPreview"></div></div>
-    <div><h4>경영 계약 (선택) · 카드에 마우스를 올리면 실패 조건이 보인다</h4><div class="opts" id="optCon"></div></div>
-    <div><h4>시작 투자 포인트 · 10점</h4>
-      <div class="alloc" id="alloc">
-        <div class="alloc-row"><div><b>품질</b><small id="aQNote"></small></div><div class="stepper"><button type="button" class="ghost" id="aQm" aria-label="품질 포인트 빼기">−</button><span class="num" id="aQ">5</span><button type="button" class="ghost" id="aQp" aria-label="품질 포인트 더하기">+</button></div></div>
-        <div class="alloc-row"><div><b>브랜드 가치</b><small id="aBNote"></small></div><div class="stepper"><button type="button" class="ghost" id="aBm" aria-label="브랜드 포인트 빼기">−</button><span class="num" id="aB">5</span><button type="button" class="ghost" id="aBp" aria-label="브랜드 포인트 더하기">+</button></div></div>
-      </div>
-      <div class="note" id="aLeft"></div>
-    </div>
-    <div class="row-end" style="justify-content:space-between">
-      <div class="seed">
-        <div class="seg-toggle" role="group" aria-label="시장 고르기"><button type="button" class="ghost" id="mkNum" aria-pressed="true">번호로 고르기</button><button type="button" class="ghost" id="mkRand" aria-pressed="false">랜덤 시장</button></div>
-        <span id="seedNumBox" class="seed"><label for="seedIn" class="note">시장 번호(시드)</label><input id="seedIn" inputmode="numeric" maxlength="6" value="1024"><button class="ghost" type="button" id="seedRnd">무작위</button></span>
-        <span id="seedRandNote" class="note" hidden>시작할 때 새 시장이 뽑힌다. 끝나면 번호를 알려 준다.</span>
-      </div>
-      <button class="primary" type="button" id="btnStart">영업 시작</button>
+    <div class="start-bottom">
+      <div class="me-mini" id="startMe"></div>
+      <button class="px-go" type="button" id="btnStart">영업 시작</button>
     </div>
   </div>
 </div>
